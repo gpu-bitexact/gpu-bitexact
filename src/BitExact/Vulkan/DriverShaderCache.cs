@@ -9,8 +9,10 @@ namespace BitExact.Vulkan;
 ///   <item>NVIDIA: <c>__GL_SHADER_DISK_CACHE_PATH</c> moves its cache. On Windows
 ///     (610.74), Vulkan pipelines go to %LOCALAPPDATA%\NVIDIA\GLCache, and a path
 ///     that does not exist disables it: nothing is written.
-///     <c>__GL_SHADER_DISK_CACHE=0</c> and <c>__GL_SHADER_DISK_CACHE_SIZE</c>
-///     had no effect there; the first is documented for Linux.</item>
+///     <c>__GL_SHADER_DISK_CACHE=0</c> had no effect there (it is documented for
+///     Linux). <c>__GL_SHADER_DISK_CACHE_SIZE</c> (bytes) capped a redirected
+///     cache: 150000 held it at 126 kB over six new modules, against 397 kB
+///     after four without it.</item>
 ///   <item>Mesa (lavapipe, RADV, ANV): <c>MESA_SHADER_CACHE_DISABLE</c> /
 ///     <c>MESA_SHADER_CACHE_DIR</c>. lavapipe on Windows wrote nothing either way.</item>
 ///   <item>AMD's Windows driver: no known variable. It fills preallocated files in
@@ -31,12 +33,20 @@ public static class DriverShaderCache
         Environment.SetEnvironmentVariable("MESA_SHADER_CACHE_DISABLE", "true");
     }
 
-    /// <summary>Moves the caches to <paramref name="dir"/> (created if needed).</summary>
-    public static void Redirect(string dir)
+    /// <summary>Moves the caches to <paramref name="dir"/> (created if needed). With
+    /// <paramref name="maxBytes"/>, NVIDIA's cache stays under that size
+    /// (<c>__GL_SHADER_DISK_CACHE_SIZE</c>, bytes; measured to cap it on Windows,
+    /// 610.74) and Mesa's too (<c>MESA_SHADER_CACHE_MAX_SIZE</c>).</summary>
+    public static void Redirect(string dir, long? maxBytes = null)
     {
         Directory.CreateDirectory(dir);
         Environment.SetEnvironmentVariable("__GL_SHADER_DISK_CACHE_PATH", dir);
         Environment.SetEnvironmentVariable("MESA_SHADER_CACHE_DIR", dir);
+        if (maxBytes is long m)
+        {
+            Environment.SetEnvironmentVariable("__GL_SHADER_DISK_CACHE_SIZE", m.ToString());
+            Environment.SetEnvironmentVariable("MESA_SHADER_CACHE_MAX_SIZE", $"{Math.Max(1, m >> 20)}M");
+        }
     }
 
     /// <summary>Applies a command-line choice: "off" (<see cref="Disable"/>), "keep"

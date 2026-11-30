@@ -347,7 +347,10 @@ harness and both self-tests turn the caches off by default.
 - NVIDIA: on Windows its Vulkan cache is `%LOCALAPPDATA%\NVIDIA\GLCache`.
   `__GL_SHADER_DISK_CACHE_PATH` moves it, and a path that does not exist
   disables it. `__GL_SHADER_DISK_CACHE=0` had no effect on Windows; it is
-  the Linux switch.
+  the Linux switch. With a moved cache, `__GL_SHADER_DISK_CACHE_SIZE`
+  (bytes) caps it. Set these user-wide to move the cache for every program,
+  for example onto an SSD. D3D programs use `DXCache` instead, which these
+  variables do not touch.
 - Mesa: `MESA_SHADER_CACHE_DISABLE=true`.
 - AMD on Windows: no known switch. It fills a few tens of MB in
   `%LOCALAPPDATA%\AMD\VkCache`.
