@@ -137,11 +137,47 @@ without losing cross-device identity; the default is the select trees.
 `softLog` ×15.4 on NVIDIA and ×31.2 on AMD (default select-tree build),
 `softPow` ×25.6 / ×19.2; both devices pass.
 
+## R5a.4 Flat distances, second pass (after an outside review)
+
+Checked against the review's suggestions (`round5b-depressions-4096.md`, all
+outputs identical to the CPU in every row):
+
+- **Definition.** Barnes, Lehman & Mulla (2014), as cited by the review,
+  combine two breadth-first distances on each flat, towards lower ground and
+  away from higher ground, as 2·d_low + (M_high − d_high). Ours is d_low
+  alone (since round 3). It is a different number: adopting it would change
+  the receivers on flats and therefore the outputs, so it was not adopted. We
+  did not fetch the paper; the formula is taken from the review.
+- **Workgroup-aggregated appends** (one global atomic per workgroup instead of
+  one per new cell, Merrill et al. 2012): AMD 361 → 335 ms, NVIDIA 50 → 54 ms
+  (within run-to-run noise). Kept.
+- **Active tiles** (block fast iterative method, Jeong & Whitaker 2008; `bk_*`
+  in `terrain.slang`): the 32 × 32 shared-memory relaxation, but each round
+  only on tiles in a list read by indirect dispatch; a tile that lowers a
+  border value queues its 8 neighbours, one that is not stable after 96 local
+  steps queues itself; reads and writes of the global array are atomic.
+  Same bits. 1024²: NVIDIA 5.2 ms (BFS 11.8), AMD 31.9 ms (BFS 15.9). 4096²:
+  NVIDIA 60.6 ms, AMD 562 ms in 128–160 rounds, slower than the BFS on both.
+  Kept as an option (`UseBlocks`), not the default.
+- **Perimeter shortcut** for tiles that are entirely one flat with no source
+  (Chebyshev distance across them): not done. With the BFS the flat distance
+  is 35% of the pipeline on NVIDIA and 10% on AMD, where the fill is now the
+  largest step; the shortcut would need a separate exact treatment of every
+  tile with a shore or an island.
+- **Jump flooding**: not used. It can jump across shores and islands and
+  give values below the true distance, which a decreasing relaxation can never
+  repair (the review reached the same conclusion).
+
+| 4096², ms total (fill / dist / label) | 3080 Ti | AMD iGPU |
+|---|---|---|
+| Borůvka / relaxation / hooking | 226.2 (49.7 / 123.6 / 17.7) | 6,940 (1,522 / 3,959 / 335) |
+| Borůvka / BFS (aggregated) / hooking | 155.7 (51.3 / 53.7 / 17.0) | 3,402 (1,534 / 335 / 358) |
+| Borůvka / active tiles / hooking | 160.2 (49.9 / 60.6 / 17.5) | 3,689 (1,559 / 562 / 422) |
+
 ## Open questions after round 5a
 
-- The fixed cost per BFS level on NVIDIA (≈ 12 µs × 4,000 levels): several
-  levels per dispatch inside a workgroup's tile, with the global frontier only
-  for cells that leave the tile.
+- The fixed cost per BFS level on NVIDIA (≈ 12 µs × 4,000 levels); active
+  tiles (R5a.4) did not beat it at 4096².
 - Fill by basin merging is now the largest step on AMD (1.5 s at 4096²).
 - pow at the speed of the round-2 version with the round-4 accuracy.
 - Lake spill graph, sediment transport and multi-region stitching (second

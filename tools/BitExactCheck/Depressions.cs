@@ -28,6 +28,9 @@ public sealed class Depressions : IDisposable
     /// <summary>Flat distance by a level-synchronous breadth-first search
     /// (shaders/basins.slang, fd_*) instead of tile relaxation.</summary>
     public bool UseFrontier;
+    /// <summary>Flat distance by active tiles (terrain.slang, bk_*): the tile
+    /// relaxation, but each round only on tiles whose halo changed.</summary>
+    public bool UseBlocks;
 
     public Depressions(GpuDevice dev)
     {
@@ -236,6 +239,43 @@ public sealed class Depressions : IDisposable
         return level;
     }
 
+    GpuBuffer[]? _bkTemps;
+    int _bkN;
+
+    /// <summary>Flat distances into <paramref name="dist"/> by active tiles; returns the rounds run.</summary>
+    public int DistBlocks(GpuBuffer W, GpuBuffer dist, int log2W, int batch = 16)
+    {
+        int n = 1 << (2 * log2W), w = 1 << log2W, tiles = (w / TS) * (w / TS);
+        if (_bkTemps is null || _bkN != n)
+        {
+            _bkN = n;
+            _bkTemps = [Temp(4L + 2 * tiles), Temp(4L + 2 * tiles), Temp(8, MemoryKind.Upload)];
+        }
+        GpuBuffer cur = _bkTemps[0], nxt = _bkTemps[1], ctl = _bkTemps[2];
+        var pc = new KernelParams((uint)n, 1, 0, (uint)log2W);
+        var steps = new List<GpuDevice.Step>
+        {
+            Fill(cur, 4 + 2 * tiles, 0), Fill(nxt, 4 + 2 * tiles, 0),
+            new(T("bk_seed"), [W, dist, null, cur], pc, Groups(n)),
+        };
+        int round = 1;
+        while (true)
+        {
+            for (int k = 0; k < batch; k++)
+            {
+                steps.Add(new(T("bk_args"), [null, nxt, cur, ctl], pc, 1));
+                steps.Add(new(T("bk_relax"), [W, dist, cur, nxt], new KernelParams((uint)n, 1, (uint)round, (uint)log2W), 0, ctl));
+                (cur, nxt) = (nxt, cur);
+                round++;
+            }
+            steps.Add(new(T("bk_args"), [null, nxt, cur, ctl], pc, 1));
+            Run(steps);
+            if (ctl.AsSpan<uint>()[0] == 0) break;
+            if (round > 1 << 20) throw new InvalidOperationException("active tiles did not finish");
+        }
+        return round - 1;
+    }
+
     /// <summary>Equal-W components labelled by their smallest index, by min-hooking.</summary>
     public int ComponentsBasins(GpuBuffer W, GpuBuffer P, GpuBuffer Q, int log2W)
     {
@@ -289,7 +329,8 @@ public sealed class Depressions : IDisposable
         Run([new(T("t_flat_init"), [W, dA, lA], pc, g)]);
         t0 = GpuUs;
         // With the frontier: DistPasses = breadth-first levels run (in batches of 64).
-        if (UseFrontier) res.DistPasses = DistFrontier(W, dA, log2W);
+        if (UseBlocks) res.DistPasses = DistBlocks(W, dA, log2W);
+        else if (UseFrontier) res.DistPasses = DistFrontier(W, dA, log2W);
         else res.DistPasses = Relax(1, W, ref dA, ref dB, log2W);
         res.DistUs = GpuUs - t0;
         t0 = GpuUs;
@@ -530,12 +571,12 @@ public sealed class Depressions : IDisposable
                 bool basins = method >= 1;
                 int n = 1 << (2 * lg);
                 log($"  depressions {1 << lg}² on {dev.Info.Name}, method {method}");
-                using var d = new Depressions(dev) { UseBasins = basins, UseFrontier = method == 2 };
+                using var d = new Depressions(dev) { UseBasins = basins, UseFrontier = method == 2, UseBlocks = method == 3 };
                 var g = d.RunGpu(lg, 0xF10Au, 8);
                 string Cell(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
                 string cmp = string.Join(" / ", new[] { Cell(g.HeightBits, cpu.HeightBits), Cell(g.W, cpu.W), Cell(g.Dist, cpu.Dist), Cell(g.Label, cpu.Label),
                     Cell(g.Receiver, cpu.Receiver), Cell(g.Exit, cpu.Exit), Cell(g.Root, cpu.Root), Cell(g.Area, cpu.Area), Cell(g.Stats, cpu.Stats) });
-                string mname = method switch { 0 => "relaxation / relaxation / relaxation", 1 => "Borůvka / relaxation / hooking", _ => "Borůvka / BFS frontier / hooking" };
+                string mname = method switch { 0 => "relaxation / relaxation / relaxation", 1 => "Borůvka / relaxation / hooking", 2 => "Borůvka / BFS frontier / hooking", _ => "Borůvka / active tiles / hooking" };
                 sb.AppendLine($"| {1 << lg}² | {mname} | {cmp} | {g.Us / 1000:F1} ({g.FillUs / 1000:F1} / {g.DistUs / 1000:F1} / {g.LabelUs / 1000:F1}) | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
             }
         return sb.ToString();

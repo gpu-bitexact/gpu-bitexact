@@ -344,26 +344,46 @@ KERNEL void fd_args(uint3 id : SV_DispatchThreadID)
 }
 
 // Level pc.seed: b0 = W keys, b1 = dist, b2 = current frontier -> b3 = next frontier.
-KERNEL void fd_expand(uint3 id : SV_DispatchThreadID)
+// New cells are collected in shared memory and appended with one global
+// atomic per workgroup (the order inside the frontier does not matter).
+groupshared uint sNew[WG * 8];
+groupshared uint sNewCount, sNewBase;
+
+[shader("compute")][numthreads(WG, 1, 1)]
+void fd_expand(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
 {
-    uint t = id.x;
-    if (t >= b2.Load(0u))
-        return;
-    uint c = b2.Load((4u + t) * 4u);
-    int x, y;
-    uint valid = validMask(c, x, y);
-    int w = int(1u << pc.base);
-    uint wc = ld(b0, c);
-    for (int k = 0; k < 8; k++)
+    uint t = id.x, lid = lid3.x;
+    if (lid == 0u)
+        sNewCount = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (t < b2.Load(0u))
     {
-        if ((valid & (1u << uint(k))) == 0u)
-            continue;
-        uint j = uint((y + ndy(k)) * w + x + ndx(k));
-        if (ld(b0, j) != wc)
-            continue;
-        uint old;
-        b1.InterlockedCompareExchange(j * 4u, INF, pc.seed + 1u, old);
-        if (old == INF)
-            push(b3, j);
+        uint c = b2.Load((4u + t) * 4u);
+        int x, y;
+        uint valid = validMask(c, x, y);
+        int w = int(1u << pc.base);
+        uint wc = ld(b0, c);
+        for (int k = 0; k < 8; k++)
+        {
+            if ((valid & (1u << uint(k))) == 0u)
+                continue;
+            uint j = uint((y + ndy(k)) * w + x + ndx(k));
+            if (ld(b0, j) != wc)
+                continue;
+            uint old;
+            b1.InterlockedCompareExchange(j * 4u, INF, pc.seed + 1u, old);
+            if (old == INF)
+            {
+                uint pos;
+                InterlockedAdd(sNewCount, 1u, pos);
+                sNew[pos] = j;
+            }
+        }
     }
+    GroupMemoryBarrierWithGroupSync();
+    if (lid == 0u && sNewCount != 0u)
+        b3.InterlockedAdd(0u, sNewCount, sNewBase);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = lid; k < sNewCount; k += uint(WG))
+        b3.Store((4u + sNewBase + k) * 4u, sNew[k]);
 }

@@ -531,7 +531,12 @@ atomics inside a level changes only the order of the frontier, never a
 value; the result is the same fixed point as the relaxation. [measured]
 identical to the relaxation and to the CPU's breadth-first search, 4096² on
 NVIDIA and AMD (about 4,000 levels, one indirect dispatch each) and 1024² on
-lavapipe.
+lavapipe. An active-tile variant (`bk_*` in `shaders/terrain.slang`: the tile
+relaxation run only on tiles whose halo changed, global reads and writes by
+atomics) reaches the same fixed point; it is slower than the search at 4096².
+The distance is towards draining cells only; the two-sided flat gradient of
+Garbrecht and Martz (in the linear form of Barnes et al. 2014) is a different
+quantity and would route water differently.
 A hashed secondary key or any other tie-break would be just as deterministic
 but would route water differently and change the results; it is not used.
 

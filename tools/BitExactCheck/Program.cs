@@ -149,7 +149,7 @@ void DepressionsCmd()
             using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
-            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [0, 1, 2] : [0]));
+            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [0, 1, 2, 3] : [0]));
         }
     }
 }
