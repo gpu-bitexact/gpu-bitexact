@@ -16,10 +16,13 @@ using BitExact.Vulkan;
 // the software functions relative to the hardware instruction, measured with
 // kernels.precise.spv).
 //
-// Exit code: 0 if at least one hardware device passed, 1 otherwise.
+// Exit code: 0 if at least one hardware device passed, 1 otherwise. With
+// --accept-software a passing software device (lavapipe, SwiftShader) counts
+// too: for CI regression runs on machines without a GPU, not as evidence.
 
 string? spvPath = null, jsonPath = null, mdPath = null;
 bool bench = args.Contains("--bench");
+bool acceptSoftware = args.Contains("--accept-software");
 for (int i = 0; i < args.Length - 1; i++)
 {
     if (args[i] == "--spv") spvPath = args[i + 1];
@@ -60,7 +63,7 @@ foreach (var info in ctx.Devices)
         verdict = !r.Passed ? $"NO: {r.Reason}"
             : software ? "PASS, software implementation: a third reference, not evidence for GPUs"
             : "YES: bit-identical to the CPU reference";
-        if (r.Passed && !software) trusted++;
+        if (r.Passed && (!software || acceptSoftware)) trusted++;
         if (benchSpv != null && dev.HasTimestamps) ratios = Ratios(dev, File.ReadAllBytes(benchSpv));
     }
     catch (Exception e)

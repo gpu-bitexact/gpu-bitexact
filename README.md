@@ -305,6 +305,9 @@ The harness has these commands:
 - `depressions`, `chunks`, `erosion`: the terrain steps. `--basins` adds basin
   merging and BFS flat distances; `--sediment G:rounds` adds deposition.
 - `spilltree`, `sedmap`, `stitch`: spill tree, sediment map, tile joining.
+- `gpudriven`: erosion steps host-driven against GPU-driven (one command
+  buffer; `--sediment G:rounds`). `depressions --methods 4` and `spilltree`
+  include GPU-driven rows.
 - `cputerrain`, `slangcpu`: CPU paths.
 - `features`, `fmaprobe`, `detulp`, `logulp`, `audit`: device and accuracy checks.
 - `transfer`: copies, submission costs, queue overlap, background compute
@@ -318,6 +321,11 @@ Options:
 - `--add-icd <icd.json>` adds a Vulkan driver for this process only (for
   example an unpacked lavapipe). `--only-icd` uses only that driver.
 - Implicit layers are disabled unless `--keep-implicit-layers` is given.
+
+The exit code is 3 when a bit-identity check fails (audit, Slang CPU target,
+terrain pipelines), so the commands work as a gate. CI runs them on Mesa
+lavapipe; see [CONTRIBUTING.md](CONTRIBUTING.md) and
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Results from other hardware
 

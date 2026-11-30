@@ -104,6 +104,9 @@ without NoContraction "a + b - a may be implemented as b", and that with it
       on AMD, stayed within ±3% (REPORT R7.5).
   - Confirmed on the RX 9070 XT (RDNA4, 26.11.2, LLPC): the same value
     failed, and every float-controls mode fixed it.
+  - Self-test v3, which ships RTE, passes on both LLPC devices (880M
+    25.12.1, RX 9070 XT 26.11.2); its no-float-controls control still fails
+    the same entry (§12).
 - Do **not** compile through slangc's GLSL back end
   (`-emit-spirv-via-glsl`). Even with `-fp-mode precise` its SPIR-V carries
   no NoContraction at all: 0 decorations, against 661 in the direct build
@@ -686,20 +689,28 @@ Rules can be broken by a driver update. Ship a self-test:
 - Keep a CPU-vs-GPU comparison test for every shader whose output affects
   shared state (world data, simulation). Purely visual shaders are exempt.
 - External devices so far [measured, external testers,
-  `results/2026-11-30-round7-external.md`]:
-  - AMD with the LLPC compiler ("(LLPC)" in the driver info): the Radeon
-    880M (RDNA3.5, 25.12.1) and the RX 9070 XT (RDNA4, 26.10.1) failed one
-    softmath entry of 64 with modules that declared no float controls. On
-    the 880M, the modules with RoundingModeRTE (now the default, §2) give
-    0 differences. The RX 9070 XT run with RTE is pending. The same
-    RX 9070 XT through Dozen (Vulkan on D3D12), and AMD with the proprietary
-    shader compiler (RDNA2, 26.11.2), pass.
+  `results/2026-11-30-round7-external.md`, `results/2026-11-30-round9-external-v3.md`]:
+  - AMD with the LLPC compiler ("(LLPC)" in the driver info) **passes once
+    the module declares RoundingModeRTE** (§2), as every module built here
+    does. Self-test v3 (RTE shipped): the Radeon 880M (RDNA3.5, 25.12.1)
+    and the RX 9070 XT (RDNA4, 26.11.2) gave YES, all 64 probe entries
+    identical, and the 1024² depression pipeline identical in all five
+    outputs.
+    - The no-float-controls control in the same runs still fails entry 3
+      (softExp2, exponent field 0x7E instead of 0x7F) on both. So the
+      declaration is what fixes it, on real LLPC hardware.
+    - Up to v2, shipped without RTE, both failed that entry (and the RX
+      9070 XT on 26.10.1). A module without RoundingModeRTE is still wrong
+      there: the audit rejects it.
+    - The same RX 9070 XT through Dozen (Vulkan on D3D12), and AMD with the
+      proprietary shader compiler (RDNA2, 26.11.2), pass.
   - Rejected: Intel UHD Graphics on Tiger Lake (0x9A60, driver 0.404.1660,
     Vulkan 1.3.205). It differs in 3 fBm entries of 64, and the cause is
     not yet known. These devices get the CPU path.
   - Passing: NVIDIA Ampere (desktop and laptop, 576.88 and 610.74) and
     Blackwell (610.88). The 1024² depression pipeline was bit-identical on
-    every device that could run it, the two LLPC devices included.
+    every device that could run it, the two LLPC devices included (with and
+    without RTE: it uses no softExp2).
   - A device without `shaderRoundingModeRTEFloat32` is rejected outright.
 - A pass is per driver, not per GPU model. Run the probe again after a
   driver update.
@@ -744,6 +755,18 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
     1024², 0 to −23% at 4096².
   - A one-submission run can take seconds on a slow GPU. Submit one step or
     one stage per command buffer there, back to back without host waits.
+
+  [measured, round 9] Every loop of the pipeline is now GPU-driven, with the
+  same bits: the components, the spill tree (raw Borůvka) and the sediment
+  rounds too.
+  - The components have no proven bound. The harness records 2 ceil(log2 n)
+    rounds (14–16 were needed) and keeps the fallback.
+  - With sediment, three 4096² steps take 8 submissions instead of 523.
+    NVIDIA wall time fell 9–36%; the AMD iGPU was level to −10%.
+  - A loose bound costs empty dispatches. The Borůvka bound of 23 rounds at
+    1024², with 6 used, cost about 4 ms on NVIDIA.
+  - On the AMD iGPU, three 4096² steps with sediment were one 23–25 s
+    submission: split such runs.
 - **Read back into host-visible cached memory, never from VRAM or uncached
   memory.** CPU reads of the NVIDIA BAR ran at 20–55 MB/s, and reads of
   uncached memory at about 250 MB/s. A memcpy out of cached memory runs at
@@ -777,7 +800,8 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   - Its compact plan (later stages borrow the Borůvka scratch) needs 76 B
     per cell, or 72 B without the fallback snapshot: 1216 MiB at 4096².
     That fits 1.5 GB, not 1 GB.
-  - Sediment rounds are not included. [measured, round 8]
+  - With sediment rounds, 180 B per cell with one buffer per use; compact
+    84 B, 1344 MiB at 4096². [measured, round 9]
 
 ## Sources
 

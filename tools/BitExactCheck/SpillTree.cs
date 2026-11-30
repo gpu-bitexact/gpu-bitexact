@@ -49,6 +49,52 @@ public static class SpillTree
 
     // ---------------------------------------------------------------- GPU
 
+    /// <summary>With <paramref name="gpuDriven"/>, both Borůvka runs are recorded
+    /// GPU-driven (DepressionsGpuDriven.cs): two submissions, the fill with a copy
+    /// of its basin state, then the raw-key run, no host wait between rounds.
+    /// <paramref name="fellBack"/>: a loop overflowed and the host-driven run was used.</summary>
+    public static Tree RunGpu(GpuDevice dev, int log2W, out uint[] aOfBasin, out double gpuMs, bool gpuDriven, out bool fellBack)
+    {
+        fellBack = false;
+        if (!gpuDriven) return RunGpu(dev, log2W, out aOfBasin, out gpuMs);
+        int w = 1 << log2W, n = w * w, N = n + 1;
+        using var d = new Depressions(dev) { UseBasins = true };
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        var pc = new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W);
+        var h = d.Temp(n); var hk = d.Temp(n); var W = d.Temp(n);
+        var bsCopy = d.Temp(2L * N); var mst = d.Temp(4L + 2L * N);
+        var st = new List<GpuDevice.Step> { d.ClearStatus(), new(dev.Pipeline(prim, "f_height"), [h], pc, Groups(n)), new(dev.Pipeline(terr, "t_init"), [h, hk, W], pc, Groups(n)) };
+        d.RecordFillBasins(st, hk, W, log2W);
+        st.Add(new(dev.Pipeline(prim, "f_copy"), [d.BasinState, bsCopy], new KernelParams(2u * (uint)N, 0, 0, 0), Groups(2 * N)));
+        st.Add(d.Fill(mst, 4, 0));
+        d.RunAll(st);
+        double t1 = d.GpuUs;
+        d.RecordFillBasins(st, hk, W, log2W, mst);
+        d.RunAll(st);
+        gpuMs = (d.GpuUs - t1) / 1000;
+        if (!d.StatusOk())
+        {
+            fellBack = true;
+            return RunGpu(dev, log2W, out aOfBasin, out gpuMs);
+        }
+        aOfBasin = d.Read(bsCopy, 2 * N).AsSpan(N, N).ToArray();
+        return Finish(d, mst, log2W, n);
+    }
+
+    static Tree Finish(Depressions d, GpuBuffer mst, int log2W, int n)
+    {
+        var basin = d.Read(d.BasinOfCell, n);
+        int count = (int)d.Read(mst, 1)[0];
+        var raw = d.Read(mst, 4 + 2 * count);
+        var keys = new ulong[count];
+        for (int i = 0; i < count; i++) keys[i] = ((ulong)raw[5 + 2 * i] << 32) | raw[4 + 2 * i];
+        var sw = Stopwatch.StartNew();
+        var tree = Derive(keys, basin, log2W);
+        tree.Ms = sw.Elapsed.TotalMilliseconds;
+        return tree;
+    }
+
     public static Tree RunGpu(GpuDevice dev, int log2W, out uint[] aOfBasin, out double gpuMs)
     {
         int w = 1 << log2W, n = w * w, N = n + 1;
@@ -67,15 +113,7 @@ public static class SpillTree
         double t1 = d.GpuUs;
         d.FillBasins(hk, W, log2W, out _, mst);
         gpuMs = (d.GpuUs - t1) / 1000;
-        var basin = d.Read(d.BasinOfCell, n);
-        int count = (int)d.Read(mst, 1)[0];
-        var raw = d.Read(mst, 4 + 2 * count);
-        var keys = new ulong[count];
-        for (int i = 0; i < count; i++) keys[i] = ((ulong)raw[5 + 2 * i] << 32) | raw[4 + 2 * i];
-        var sw = Stopwatch.StartNew();
-        var tree = Derive(keys, basin, log2W);
-        tree.Ms = sw.Elapsed.TotalMilliseconds;
-        return tree;
+        return Finish(d, mst, log2W, n);
     }
 
     // ---------------------------------------------------------------- CPU reference
@@ -219,12 +257,13 @@ public static class SpillTree
     public static string Report(GpuDevice dev, IReadOnlyDictionary<int, Tree> cpu, Action<string> log)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("| map | basins | tree edges | edge set vs CPU | downstream / spill saddle / level / depth / nested parent vs CPU | level = basin-merging level a(B) | GPU Borůvka ms | host derivation ms | deepest basin (edges to the ocean) | nested-tree height |");
-        sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+        sb.AppendLine("| map | loops | basins | tree edges | edge set vs CPU | downstream / spill saddle / level / depth / nested parent vs CPU | level = basin-merging level a(B) | GPU Borůvka ms | host derivation ms | deepest basin (edges to the ocean) | nested-tree height |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|");
         foreach (var (lg, c) in cpu)
+        foreach (bool gd in new[] { false, true })
         {
-            log($"  spill tree {1 << lg}² on {dev.Info.Name}");
-            var g = RunGpu(dev, lg, out var a, out double gms);
+            log($"  spill tree {1 << lg}² on {dev.Info.Name}{(gd ? ", GPU-driven" : "")}");
+            var g = RunGpu(dev, lg, out var a, out double gms, gd, out bool fell);
             int n = 1 << (2 * lg);
             bool edges = g.Edges.SequenceEqual(c.Edges);
             int bad = 0, levelBad = 0;
@@ -235,6 +274,7 @@ public static class SpillTree
                     || g.SpillEdge[b] != c.SpillEdge[b] || g.Level[b] != c.Level[b] || g.KruskalParent[b] != c.KruskalParent[b]) bad++;
                 if (g.Level[b] != a[b]) levelBad++;
             }
+            Check.Expect(edges && bad == 0 && levelBad == 0, $"spilltree {1 << lg}² on {dev.Info.Name}{(gd ? " (GPU-driven)" : "")}: differs from the CPU");
             int height = 0;
             for (int i = 0; i < g.KParent.Length; i++)
             {
@@ -242,7 +282,7 @@ public static class SpillTree
                 for (int k = i; g.KParent[k] >= 0; k = g.KParent[k]) hgt++;
                 height = Math.Max(height, hgt);
             }
-            sb.AppendLine($"| {1 << lg}² | {g.Basins} | {g.Edges.Length} | {(edges ? "=" : "DIFFERENT")} | {(bad == 0 ? "=" : $"{bad} differ")} | {(levelBad == 0 ? "= for every basin" : $"{levelBad} differ")} | {gms:F1} | {g.Ms:F0} | {g.Depth.Values.Max()} | {height} |");
+            sb.AppendLine($"| {1 << lg}² | {(gd ? (fell ? "GPU-driven, FELL BACK" : "GPU-driven") : "host-driven")} | {g.Basins} | {g.Edges.Length} | {(edges ? "=" : "DIFFERENT")} | {(bad == 0 ? "=" : $"{bad} differ")} | {(levelBad == 0 ? "= for every basin" : $"{levelBad} differ")} | {gms:F1} | {g.Ms:F0} | {g.Depth.Values.Max()} | {height} |");
         }
         return sb.ToString();
     }

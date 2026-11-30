@@ -111,6 +111,12 @@ if (opts.TryGetValue("out", out var outPath))
     File.WriteAllText(outPath, md.ToString());
     Console.WriteLine($"wrote {outPath}");
 }
+if (Check.Failures.Count > 0)
+{
+    Console.Error.WriteLine($"{Check.Failures.Count} check(s) failed:");
+    foreach (var f in Check.Failures) Console.Error.WriteLine("  " + f);
+    return 3;
+}
 return 0;
 
 IEnumerable<int> DeviceIndices(VkContext ctx) =>
@@ -174,7 +180,7 @@ void DepressionsCmd()
             using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
-            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [0, 1, 2, 3] : [0]));
+            Out(Depressions.Report(dev, Console.WriteLine, cache, opts.TryGetValue("methods", out var ms) ? ms.Split(',').Select(int.Parse).ToArray() : basins ? [0, 1, 2, 3, 4] : [0]));
         }
     }
 }
@@ -316,6 +322,14 @@ void GpuDrivenRun()
     Out();
     Out("Submissions include the initial height map and the final readbacks (host-driven: heights, area; GPU-driven: status, one control word block per step, heights, area). GPU ms = sum of the timestamped submissions; wall ms = the whole call, readbacks included. Median of interleaved repeats.");
     Out();
+    if (opts.TryGetValue("sediment", out var sedOpt))      // --sediment G:rounds
+    {
+        var sp = sedOpt.Split(':');
+        Erosion.G = float.Parse(sp[0], System.Globalization.CultureInfo.InvariantCulture);
+        Erosion.SedRounds = sp.Length > 1 ? int.Parse(sp[1]) : 8;
+        Out($"Sediment: deposition coefficient G = {Erosion.G}, {Erosion.SedRounds} Jacobi rounds per step.");
+        Out();
+    }
     int repeats = int.Parse(opts.GetValueOrDefault("repeats", "3"));
     var specs = opts.GetValueOrDefault("sizes", "10:3,12:3").Split(',').Select(x => x.Split(':')).Select(x => (lg: int.Parse(x[0]), steps: int.Parse(x[1]))).ToList();
     var cpu = new Dictionary<(int, int), Erosion.Outcome>();

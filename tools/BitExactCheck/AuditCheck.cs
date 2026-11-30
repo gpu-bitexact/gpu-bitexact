@@ -56,6 +56,7 @@ public static class AuditCheck
         Row("good_muladd.default + SpirvPatch.AddRoundingModeRte (still no NoContraction)", SpirvPatch.AddRoundingModeRte(def), null, false);
         sb.AppendLine();
         sb.AppendLine(wrong == 0 ? "All verdicts as expected." : $"**{wrong} verdicts not as expected.**");
+        Check.Expect(wrong == 0, $"audit: {wrong} verdicts not as expected");
         return sb.ToString();
     }
 

@@ -1,3 +1,190 @@
+# Report, round 9 (2026-11-30): every loop GPU-driven, LLPC passes with RTE, CI
+
+**Answer.** AMD's LLPC compiler passes the self-test once RoundingModeRTE
+is declared, on both external LLPC devices (R9.4). The remaining
+host-checked loops now run GPU-driven too, with
+the same bits: the equal-W components, the lake spill tree and the sediment
+rounds of the erosion step. No loop of the pipeline waits for the host.
+
+- **Bits.** Every result is identical to the host-driven run and to the C#
+  CPU reference on both GPUs, at 1024² and 4096². For erosion with sediment
+  the CPU reference ran at 1024²; at 4096² the comparison is against the
+  host-driven run.
+- **Submissions.** Three erosion steps with sediment (8 Jacobi rounds each)
+  take 8 submissions instead of 389 (1024²) or 523 (4096²).
+- **Time.** On NVIDIA, wall time drops 9–36%, and GPU time is within ±6%.
+  On the AMD iGPU, wall time is level to −10%.
+- **Memory.** With sediment, the compact plan needs 84 B per cell:
+  1344 MiB at 4096².
+- **CI.** The repository now has a CI workflow (lavapipe regression, not GPU
+  evidence), and `bitexact-check` exits with code 3 when a bit-identity
+  check fails.
+
+Same machine and drivers as rounds 7 and 8. The data are in `results/`:
+[depressions](results/2026-11-30-round9-depressions-gpu-driven.md),
+[spill tree](results/2026-11-30-round9-spilltree-gpu-driven.md),
+[erosion with sediment](results/2026-11-30-round9-erosion-sediment-gpu-driven.md).
+
+## R9.1 The new recordings
+
+- **Components** (`cc_hook`, `cc_jump`). The loop runs in batches of two
+  rounds (copy, hook, jump). The labels end in the same buffer, so no
+  parity is needed.
+  - The bound is not proven: the number of rounds depends on the map.
+  - The harness records 2 ceil(log2 n) rounds: 40 at 1024², 48 at 4096².
+    14 and 16 were needed.
+  - A miss sets the status word, and the run falls back (none did).
+- **Spill tree.** Borůvka in raw mode (raw saddle keys, the edges appended
+  to a list) has the same bound as the fill: ceil(log2 N) + 2 rounds.
+  - The fill and a copy of its basin state go in one submission, the raw
+    run in a second.
+  - The host still derives the tree from the edge list, as before.
+- **Sediment rounds.** Each Jacobi round records:
+  - the upstream sums by doubling (batches of 4, `JumpBatches(n)`);
+  - `s_strict`, `s_hh`;
+  - the composition rounds of its solve.
+
+  The 2n-word copies of the sums need more groups than the other kernels
+  of the loop. They run from a second control block, which `bn_loop`
+  (mode 1 with a parent) arms after each batch only while the loop runs.
+  The number of Jacobi rounds is fixed, so it needs no bound.
+- **Depressions, whole pipeline.** `depressions --methods 4` records
+  everything in one submission: fill, flat distances, components,
+  receivers, exits, roots, lake statistics and drainage area. That is 1567
+  steps at 1024² and 2697 at 4096².
+
+## R9.2 Measurements
+
+**Depressions** (one run, GPU ms; the host-driven run uses the same
+methods, active tiles for the flat distances):
+
+| map | device | host-driven | GPU-driven |
+|---|---|---|---|
+| 1024² | RTX 3080 Ti | 11.3 | 17.1 |
+| 4096² | RTX 3080 Ti | 159.7 | 186.4 |
+| 1024² | AMD iGPU | 128.2 | 132.9 |
+| 4096² | AMD iGPU | 4488 | 4459 |
+
+**Spill tree**, raw Borůvka only (one run, GPU ms):
+
+| map | device | host-driven | GPU-driven |
+|---|---|---|---|
+| 1024² | RTX 3080 Ti | 2.4 | 6.5 |
+| 4096² | RTX 3080 Ti | 49.0 | 55.6 |
+| 1024² | AMD iGPU | 32.7 | 33.0 |
+| 4096² | AMD iGPU | 1077 | 1055 |
+
+- **What the GPU time does not show.** The host-driven GPU time leaves out
+  the host waits between submissions. Wall time is what the GPU-driven
+  recording saves.
+- **The cost of the bound on NVIDIA.** The recorded Borůvka bound is 23
+  rounds at 1024², and 6 were used. The other 17 rounds are empty indirect
+  dispatches with their barriers, plus the nested jump loops. On NVIDIA that
+  costs about 4 ms at 1024². It is invisible on the AMD iGPU, whose kernels
+  take longer.
+
+**Erosion with sediment**, three steps, G = 0.5, 8 Jacobi rounds per step
+(median of 3 interleaved repeats):
+
+| map ×3 steps | device | submissions | GPU ms, host-driven → GPU-driven → compact | wall ms, same order |
+|---|---|---|---|---|
+| 1024² | RTX 3080 Ti | 389 → 8 | 70.5 → 69.8 → 70.8 | 142.0 → 97.9 → 90.6 |
+| 4096² | RTX 3080 Ti | 523 → 8 | 732.0 → 772.1 → 777.5 | 1000.7 → 909.8 → 865.5 |
+| 1024² | AMD iGPU | 389 → 8 | 686.7 → 723.5 → 734.4 | 761.0 → 758.6 → 758.1 |
+| 4096² | AMD iGPU | 523 → 8 | 24748 → 22725 → 24528 | 25828 → 23340 → 24878 |
+
+- **Bits.** Heights and drainage area are identical in every row. At 1024²
+  they also match the CPU reference with sediment.
+- **Recorded steps.** 7130 (1024² ×3) and 10877 (4096² ×3).
+- **Memory.**
+  - One buffer per use: 180 B per cell.
+  - Compact: 84 B per cell, 1344 MiB at 4096². The sediment buffers borrow
+    the scratch left free after the receivers, plus the second triple
+    buffer of the solve outside a solve. Only the two doubling pointer
+    buffers are added.
+- **One very long submission.** On the AMD iGPU, three 4096² steps with
+  sediment are one submission of 23–25 s. It ran without a device loss
+  here. An application must split this: one step or one Jacobi round per
+  command buffer, back to back without host waits.
+
+## R9.3 Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request. Its Linux
+jobs were written on Windows and are not verified on a runner yet.
+
+| job | what it checks |
+|---|---|
+| C# build | the library, the harness, the C# self-test and the example build |
+| shaders | every shader compiles in every variant, `spirv-val` accepts every module, the audit passes the modules and rejects the bad samples |
+| CPU reference | the Slang CPU target against the C# reference: every exact test and the pinned probe digest |
+| lavapipe | both self-tests, then depressions (all five methods), the spill tree and erosion at 1024² on Mesa's software Vulkan, against the CPU reference |
+
+- **Exit codes.** `bitexact-check` now exits with code 3 when a check that
+  must hold fails. Those checks are:
+  - audit verdicts;
+  - the Slang CPU target on exact tests, and the probe digest;
+  - depressions, spill tree and erosion against the CPU;
+  - GPU-driven against host-driven.
+
+  Libraries deliberately built to contract (`-Hazard`, "fast" in the name)
+  are not checked.
+- **Self-test.** The C# self-test takes `--accept-software`, so that a
+  passing lavapipe gives exit code 0 in CI.
+- **Local check.** The same commands ran here on the lavapipe 26.3.1 ICD
+  (`--only-icd`, API 1.3). All five depression methods, both spill-tree
+  rows and both erosion rows were identical to the CPU, and every command
+  exited with 0. The C# self-test gave "PASS, software" for lavapipe.
+- **What the check found at once.** `slangcpu` crashed: four division
+  kernels of the suite (`b_div_normal`, `b_div_rcp`, `b_div_det`,
+  `b_div_normal_det`) were missing from the CPU export
+  (`shaders/cpu/bx_cpu.slang`). Added; all four are identical to the
+  reference in both CPU builds (clang, MSVC), and the probe digest is the
+  pinned one.
+- **lavapipe is a CPU implementation.** A pass catches regressions in the
+  code. It says nothing about GPUs, which only hardware reports cover.
+
+Also new: a hardware-report issue template
+(`.github/ISSUE_TEMPLATE/hardware-report.yml`), CONTRIBUTING.md and
+CHANGELOG.md.
+
+## R9.4 External devices: self-test v3 on AMD LLPC
+
+Two testers ran `bitexact-selftest-cpp` v3, which ships the probe with
+RoundingModeRTE (R7.4). Only the model, the driver and the results are
+recorded ([results](results/2026-11-30-round9-external-v3.md)).
+
+| GPU | driver (compiler) | API | probe (RTE, shipped) | no-float-controls control | depressions 1024² |
+|---|---|---|---|---|---|
+| Radeon 880M (RDNA3.5, 0x150E) | 25.12.1 (LLPC) | 1.4.349 | **YES**, 64/64 | entry 3 wrong (softExp2) | identical (5/5), 46.3 ms GPU |
+| RX 9070 XT (RDNA4, 0x7550) | 26.11.2 (LLPC) | 1.4.359 | **YES**, 64/64 | entry 3 wrong (softExp2) | identical (5/5), 12.2 ms GPU |
+
+- **The fix holds on real LLPC hardware.** Both devices failed entry 3 in
+  v1 and v2, which shipped no float controls. With RTE declared, all 64
+  entries match.
+- **The control still fails, the same way.** In the same run, the module
+  without float controls gets softExp2(0.49999997) wrong on both:
+  0x3F3504F3 instead of 0x3FB504F3, exponent field 0x7E instead of 0x7F. It
+  is the value and the cause found in R7.4. So the declaration is what makes
+  the difference, not a driver update.
+- **Every other variant.** All float-controls variants, fast-math none,
+  inlined estimates and -O0 give 0 differences. The two controls that are
+  meant to fail (through slangc's GLSL back end, and contraction allowed)
+  fail on both, as on every GPU.
+- **Device matrix.** LLPC moves from "rejected" to "passes with RTE".
+  Intel UHD (Tiger Lake) stays rejected: its v3 data have not arrived.
+
+## Open questions after round 9
+
+- **Tighter Borůvka bounds.** The recorded bound follows from N, but the
+  rounds needed follow from the number of initial basins (about 14,000 at
+  1024²). A bound read from a GPU-side count would remove most empty
+  dispatches.
+- **A proven bound for components.** Without one, the fallback stays
+  necessary.
+- **Carried over.** The Borůvka scratch for a 1 GB budget at 4096²; the AMD
+  GPU-time increase at 1024²; the Intel UHD fBm mismatch (waiting for the v3
+  data); NVIDIA's wrong values with real calls (R7.3).
+
 # Report, round 8 (2026-11-30): GPU-driven pipeline, compact buffers, division without hardware division
 
 **Answer.** The erosion pipeline now runs without the host between rounds,
@@ -148,7 +335,7 @@ became 17–26% slower.
 ## Open questions after round 8
 
 - **Recording the remaining loops.** Sediment rounds, components and the
-  spill tree are not recorded GPU-driven yet.
+  spill tree are not recorded GPU-driven yet. (Done in round 9.)
 - **Memory.** Can the Borůvka scratch shrink, so that 4096² fits 1 GB?
 - **AMD GPU time.** Why is it higher at 1024² when GPU-driven?
 - **Division.** A cheaper estimate without hardware division: one Newton
@@ -195,6 +382,8 @@ and the result are recorded
 | RX 9070 XT through Dozen (Mesa, Vulkan on D3D12) | Mesa 26.3.0-devel | 1.2.359 | YES | not run (no 64-bit atomics) |
 | UHD Graphics (Tiger Lake, 0x9A60) | 0.404.1660 | 1.3.205 | **NO: fbm 3/64** | not run (no shaderInt64) |
 
+- **Update, round 9: LLPC passes with RTE.** Self-test v3 (RoundingModeRTE
+  declared, R7.4) gave YES on both LLPC devices; see R9.4.
 - **AMD.** The two failing GPUs report "(LLPC)" in their driver info. The
   passing one reports AMD's proprietary shader compiler. Dozen sends the
   same RX 9070 XT through DXIL and AMD's D3D12 compiler, and it passes. So

@@ -128,7 +128,10 @@ public static class Erosion
     ///     heights are restored from a snapshot and the run is redone with the
     ///     host-driven loops.</item>
     /// </list>
-    /// No sediment. <paramref name="fellBack"/> reports whether the fallback ran.
+    /// With sediment (<see cref="SedRounds"/>), each Jacobi round is recorded
+    /// too: the upstream sums by doubling (batches of 4, bound
+    /// <see cref="Depressions.JumpBatches"/>) and the solve of the round.
+    /// <paramref name="fellBack"/> reports whether the fallback ran.
     /// </summary>
     /// <param name="compact">Use the compact buffer plan (Depressions.SharedScratch):
     /// stage buffers share the Borůvka scratch.</param>
@@ -136,7 +139,6 @@ public static class Erosion
     public static Outcome GpuDriven(GpuDevice dev, int log2W, int steps, out bool fellBack, out int recorded, out ulong deviceBytes,
                                     bool compact = false, int tileRoundBound = 0)
     {
-        if (SedRounds != 0) throw new NotSupportedException("GPU-driven erosion has no sediment rounds yet");
         int w = 1 << log2W, n = w * w;
         uint g = Groups(n);
         using var d = new Depressions(dev) { UseBasins = true, TileRoundBound = tileRoundBound };
@@ -158,6 +160,28 @@ public static class Erosion
         }
         else { dA = d.Temp(n); lab = d.Temp(n); exit = d.Temp(n); tA = d.Temp(3L * n); tB = d.Temp(3L * n); }
         var ctlE = Enumerable.Range(0, steps).Select(_ => d.Temp(8)).ToArray();
+        // Sediment buffers. Compact: hcur, Q and SA borrow the scratch buffers
+        // that hold distances, labels and exits (dead after the receivers); SB
+        // borrows the second triple buffer tB (free outside a solve) and also
+        // holds hh, which a solve reads only in e_coef, before e_jump writes tB;
+        // D shares PA, which s_strict does not read.
+        GpuBuffer hcur = h, Q = h, SA = h, SB = h, D = h, hh = h, PA = h, PB = h, cS = h, cD = h, cD2 = h;
+        if (SedRounds > 0)
+        {
+            if (compact)
+            {
+                var sc = d.Scratch!;
+                (hcur, Q, SA, SB) = (sc.Cb, sc.Cc, sc.Sl, sc.PB);
+                PA = d.Temp(n); PB = d.Temp(n); D = PA; hh = SB;
+            }
+            else { hcur = d.Temp(n); Q = d.Temp(2L * n); SA = d.Temp(2L * n); SB = d.Temp(2L * n); D = d.Temp(n); hh = d.Temp(n); PA = d.Temp(n); PB = d.Temp(n); }
+            cS = d.Temp(8); cD = d.Temp(8); cD2 = d.Temp(8);
+        }
+        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv"))) : 0;
+        ulong B(string e) => dev.Pipeline(bas, e);
+        ulong Pf(string e) => dev.Pipeline(prim, e);
+        var pc2 = new KernelParams(2u * (uint)n, 0, 0, 0);
+        uint g2 = Groups(2 * n);
         var st = new List<GpuDevice.Step> { d.ClearStatus(), new(dev.Pipeline(prim, "f_copy"), [h, h0], pcr, g) };
         GpuBuffer area = h;
         int eBatches = Depressions.JumpBatches(n);
@@ -170,15 +194,46 @@ public static class Erosion
             st.Add(new(T("t_receiver"), [wA, dA, rcv, exit], pcr, g));
             area = d.RecordAccumulate(st, rcv, n);
             st.Add(new(T("e_pointer"), [wA, hk, rcv, p], pc, g));
-            st.Add(new(T("e_coef"), [h, p, area, tA], pc, g));
-            // Composition rounds: batches of 4 ping-pong rounds, so the result stays in tA.
-            st.Add(d.Loop(ctlE[s], g, 1));
-            for (int b = 0; b < eBatches; b++)
+            void Solve(GpuBuffer hin, GpuBuffer hout, GpuBuffer ctl)
             {
-                for (int k = 0; k < 4; k++) { st.Add(new(T("e_jump"), [tA, tB, null, ctlE[s]], pc, 0, ctlE[s])); (tA, tB) = (tB, tA); }
-                st.Add(d.Loop(ctlE[s], g, 0, last: b == eBatches - 1));
+                st.Add(new(T("e_coef"), [hin, p, area, tA], pc, g));
+                // Composition rounds: batches of 4 ping-pong rounds, so the result stays in tA.
+                st.Add(d.Loop(ctl, g, 1));
+                for (int b = 0; b < eBatches; b++)
+                {
+                    for (int k = 0; k < 4; k++) { st.Add(new(T("e_jump"), [tA, tB, null, ctl], pc, 0, ctl)); (tA, tB) = (tB, tA); }
+                    st.Add(d.Loop(ctl, g, 0, last: b == eBatches - 1));
+                }
+                st.Add(new(T("e_final"), [tA, hout], pc, g));
             }
-            st.Add(new(T("e_final"), [tA, h], pc, g));
+            if (SedRounds == 0) { Solve(h, h, ctlE[s]); continue; }
+            Solve(h, hcur, ctlE[s]);
+            for (int k = 0; k < SedRounds; k++)
+            {
+                st.Add(new(B("s_q"), [h, hcur, p, Q], pc, g));
+                st.Add(new(Pf("f_copy"), [p, PA], pc, g));
+                st.Add(new(Pf("f_copy"), [Q, SA], pc2, g2));
+                // Exact upstream sums by doubling; the copies of the 2n-word sums
+                // run from their own control words cD2, armed while cD runs.
+                st.Add(d.Loop(cD, g, 1));
+                st.Add(d.Loop(cD2, g2, 1, parent: cD));
+                for (int b = 0; b < eBatches; b++)
+                {
+                    for (int j = 0; j < 4; j++)
+                    {
+                        st.Add(new(Pf("f_copy"), [SA, SB], pc2, 0, cD2));
+                        st.Add(new(B("s_accum"), [PA, SA, SB], pc, 0, cD));
+                        st.Add(new(Pf("f_jump_flag"), [PA, PB, null, cD], pc, 0, cD));
+                        (SA, SB) = (SB, SA); (PA, PB) = (PB, PA);
+                    }
+                    st.Add(d.Loop(cD, g, 0, last: b == eBatches - 1));
+                    st.Add(d.Loop(cD2, g2, 1, parent: cD));
+                }
+                st.Add(new(B("s_strict"), [SA, Q, p, D], pc, g));
+                st.Add(new(B("s_hh"), [h, D, area, hh], new KernelParams((uint)n, U(DtU), U(G), (uint)log2W), g));
+                Solve(hh, hcur, cS);
+            }
+            st.Add(new(Pf("f_copy"), [hcur, h], pc, g));
         }
         recorded = st.Count;
         d.RunAll(st);
@@ -305,6 +360,7 @@ public static class Erosion
             var g = Gpu(dev, lg, steps, basins);
             int n = 1 << (2 * lg);
             string C(uint[] x, uint[] y) => Same(x, y) == x.Length ? "=" : $"{Same(x, y)}/{x.Length}";
+            Check.Expect(C(g.Heights, c.Heights) == "=" && C(g.LastArea, c.LastArea) == "=", $"erosion {1 << lg}² x{steps} on {dev.Info.Name}: differs from the CPU");
             var h0 = Depressions.HeightsCpu(lg, 0xF10Au, 8);
             double mean = 0, maxd = 0;
             for (int i = 0; i < n; i++) { double dd = F(c.Heights[i]) - h0[i]; mean += dd; maxd = Math.Max(maxd, Math.Abs(dd)); }

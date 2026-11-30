@@ -133,8 +133,9 @@ passes (swapping the two buffers each pass), and stop when ctl[3] stays 0.
    them from O and builds the nested tree. The edge set is unique, so the
    result is too.
 
-**Without the host between rounds (GPU-driven).** Steps 1–6 can be recorded
-into one command buffer, so they can run inside a frame or on an async queue:
+**Without the host between rounds (GPU-driven).** Steps 1–6, and steps 1–3
+in raw mode for the spill tree, can be recorded into one command buffer, so
+they can run inside a frame or on an async queue:
 
 - **Loops.** Record every loop as a fixed number of batches, and make every
   dispatch of it indirect from its control words (`ctl`: words 0–2 the
@@ -152,8 +153,11 @@ into one command buffer, so they can run inside a frame or on an async queue:
   - Pointer jumping (`bn_jump_self`, `bn_jump`): ceil(log2 n) rounds, plus
     one batch that sees no change.
   - Borůvka: ceil(log2 N) + 2 rounds, because each round at least halves
-    the basins.
-  - Only the flat distances depend on the map. The harness uses the active
+    the basins. The same in raw mode.
+  - Components (`cc_hook`, `cc_jump`): batches of two rounds. The number of
+    rounds depends on the map, and no bound is proven. The harness records
+    2 ceil(log2 n) rounds; 14 (1024²) and 16 (4096²) were needed.
+  - The flat distances depend on the map too. The harness uses the active
     tiles of `shaders/terrain.slang` with w/8 rounds (at least 64), because
     BFS would need about 4000 levels at 4096².
 - **Parity.** Batches of 4 ping-pong passes keep each result in the same

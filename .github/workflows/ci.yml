@@ -1,0 +1,203 @@
+# Continuous integration. Regression checks only: lavapipe is a software
+# Vulkan implementation, so a pass there is a third reference, not evidence
+# that any GPU computes the same bits (see docs/hardware-report.md for that).
+# The harness exits with code 3 when a bit-identity check fails (Check.cs).
+# Ubuntu 24.04 ships a Vulkan 1.3 lavapipe, hence --api 1.3.
+#
+# Not verified on the maintainers' machines: the jobs run Linux and were
+# written on Windows. The Vulkan SDK URL and paths below are the LunarG
+# layout for 1.4.363.0, the SDK the repository is built with.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VULKAN_SDK_VERSION: 1.4.363.0
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  build:
+    name: C# build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build library, harness, self-test, example
+        run: |
+          for p in src/BitExact tools/BitExactCheck tools/SelfTest examples/Minimal; do
+            dotnet build "$p" -c Release
+          done
+
+  shaders:
+    name: Shaders, SPIR-V audit, bad samples
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Vulkan SDK (cache)
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/vulkansdk
+          key: vulkansdk-linux-${{ env.VULKAN_SDK_VERSION }}
+      - name: Vulkan SDK (download)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/vulkansdk
+          curl -fsSL "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_SDK_VERSION}.tar.xz" -o sdk.tar.xz
+          tar -xJf sdk.tar.xz -C ~/vulkansdk
+      - name: Put slangc and SPIRV-Tools on PATH
+        run: |
+          echo "$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/lib" >> "$GITHUB_ENV"
+      - name: Compile every shader (all variants, RoundingModeRTE patch, audit fixtures)
+        shell: pwsh
+        run: ./scripts/build-shaders.ps1
+      - name: spirv-val on every module and fixture
+        run: |
+          n=0
+          for f in shaders/bin/*.spv shaders/bin/audit/*.spv; do
+            spirv-val "$f" || { echo "invalid: $f"; n=$((n+1)); }
+          done
+          test "$n" -eq 0
+      - name: Whitelist audit (modules must pass, bad samples must be rejected)
+        run: dotnet run --project tools/BitExactCheck -c Release -- audit --out audit.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shaders
+          path: |
+            shaders/bin/*.spv
+            shaders/bin/audit/
+            audit.md
+
+  cpu-reference:
+    name: CPU reference vs Slang CPU target
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Vulkan SDK (cache)
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/vulkansdk
+          key: vulkansdk-linux-${{ env.VULKAN_SDK_VERSION }}
+      - name: Vulkan SDK (download)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/vulkansdk
+          curl -fsSL "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_SDK_VERSION}.tar.xz" -o sdk.tar.xz
+          tar -xJf sdk.tar.xz -C ~/vulkansdk
+      - name: Put slangc on PATH
+        run: |
+          echo "$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/lib" >> "$GITHUB_ENV"
+      - name: Build the Slang CPU target (slangc sharedlib, and clang++ -ffp-contract=off)
+        shell: pwsh
+        run: ./scripts/build-cpu.ps1 -Clang clang++
+      - name: Compare with the hand-written C# reference (exact tests and the probe digest must match)
+        shell: pwsh
+        run: |
+          $libs = Get-ChildItem shaders/bin/bx_cpu.* | Where-Object { $_.Extension -in '.so', '.dll' } | ForEach-Object FullName
+          if (-not $libs) { throw 'no Slang CPU library was built' }
+          dotnet run --project tools/BitExactCheck -c Release -- slangcpu --dll ($libs -join ',') --out slangcpu.md
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slangcpu
+          path: slangcpu.md
+
+  lavapipe:
+    name: lavapipe regression (software Vulkan, not GPU evidence)
+    runs-on: ubuntu-24.04
+    needs: shaders
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Mesa lavapipe, Vulkan loader and headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libvulkan-dev vulkan-tools
+          vulkaninfo --summary || true
+      - uses: actions/download-artifact@v4
+        with:
+          name: shaders
+          path: .
+      - name: Self-test (C#)
+        run: dotnet run --project tools/SelfTest -c Release -- --accept-software --json selftest.json --md selftest.md
+      - name: Device facts
+        run: dotnet run --project tools/BitExactCheck -c Release -- info --out info.md
+      - name: Terrain checks at 1024² against the CPU reference
+        run: |
+          set -e
+          X="dotnet run --project tools/BitExactCheck -c Release --"
+          $X depressions --api 1.3 --sizes 10 --basins --out depressions.md
+          $X spilltree --api 1.3 --sizes 10 --out spilltree.md
+          $X erosion --api 1.3 --sizes 10:3 --basins --out erosion.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lavapipe
+          path: "*.md"
+
+  selftest-cpp:
+    name: C++ self-test build and run on lavapipe
+    runs-on: ubuntu-24.04
+    needs: shaders
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vulkan SDK (cache)
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/vulkansdk
+          key: vulkansdk-linux-${{ env.VULKAN_SDK_VERSION }}
+      - name: Vulkan SDK (download)
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/vulkansdk
+          curl -fsSL "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_SDK_VERSION}.tar.xz" -o sdk.tar.xz
+          tar -xJf sdk.tar.xz -C ~/vulkansdk
+      - name: Put slangc on PATH
+        run: |
+          echo "$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$HOME/vulkansdk/${VULKAN_SDK_VERSION}/x86_64/lib" >> "$GITHUB_ENV"
+      - name: Mesa lavapipe, Vulkan loader and headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libvulkan-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: shaders
+          path: .
+      - name: Build
+        shell: pwsh
+        run: ./tools/SelfTestCpp/build.ps1 -Cxx clang++
+      - name: Run (lavapipe must pass the probe)
+        run: |
+          # Exit code 1 means no hardware device passed, which is expected here.
+          ./tools/SelfTestCpp/bitexact-selftest-cpp --json selftest-cpp.json --md selftest-cpp.md || true
+          grep -Eq '"verdict" *: *"PASS, software' selftest-cpp.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-cpp
+          path: selftest-cpp.*

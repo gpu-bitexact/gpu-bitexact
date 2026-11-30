@@ -42,6 +42,9 @@ public static class GpuDrivenCmd
         static int Same(uint[] a, uint[] b) => a.Zip(b).Count(t => t.First == t.Second);
         string C(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
         string vsCpu(Erosion.Outcome o) => cpu is null ? "" : $"; vs CPU: heights {C(o.Heights, cpu.Heights)}, area {C(o.LastArea, cpu.LastArea)}";
+        bool Eq(Erosion.Outcome a, Erosion.Outcome b) => C(a.Heights, b.Heights) == "=" && C(a.LastArea, b.LastArea) == "=";
+        Check.Expect(Eq(gpuRes!, hostRes!) && Eq(cmpRes!, hostRes!) && (cpu is null || Eq(hostRes!, cpu)),
+            $"gpudriven {1 << log2W}² x{steps} on {dev.Info.Name}: runs differ");
         var g0 = gpuRows[0];
         sb.AppendLine($"| {1 << log2W}² ×{steps} | host-driven (Borůvka, BFS frontier; host checks every batch) | {hostRows[0].subs} | {Med(hostRows.Select(x => x.gpu)):F1} | {Med(hostRows.Select(x => x.wall)):F1} | rounds {string.Join(",", hostRes!.Rounds)}{vsCpu(hostRes)} |");
         sb.AppendLine($"| {1 << log2W}² ×{steps} | GPU-driven (Borůvka, active tiles; {g0.recorded} steps recorded{(gpuRows.Any(x => x.fell) ? ", FELL BACK" : "")}) | {g0.subs} | {Med(gpuRows.Select(x => x.gpu)):F1} | {Med(gpuRows.Select(x => x.wall)):F1} | rounds {string.Join(",", gpuRes!.Rounds)}; vs host-driven: heights {C(gpuRes.Heights, hostRes.Heights)}, area {C(gpuRes.LastArea, hostRes.LastArea)}{vsCpu(gpuRes)} |");

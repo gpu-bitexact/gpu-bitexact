@@ -64,8 +64,10 @@ public sealed partial class Depressions
     GpuBuffer[]? _gdCtl;
 
     /// <summary>FillBasins, recorded: Borůvka rounds and their pointer jumping
-    /// without the host. W keys into <paramref name="W"/>.</summary>
-    public void RecordFillBasins(List<GpuDevice.Step> steps, GpuBuffer hk, GpuBuffer W, int log2W)
+    /// without the host. W keys into <paramref name="W"/>; with
+    /// <paramref name="mst"/>, raw saddle keys and the spanning-tree edges
+    /// appended to it instead (W is not written), as FillBasins.</summary>
+    public void RecordFillBasins(List<GpuDevice.Step> steps, GpuBuffer hk, GpuBuffer W, int log2W, GpuBuffer? mst = null)
     {
         int n = 1 << (2 * log2W), N = n + 1;
         if (Scratch is not null) { _bnN = n; _bnTemps = [Scratch.PA, Scratch.PB, Scratch.Cb, Scratch.Bs, Scratch.Cc, Scratch.Sl, Scratch.PA, Scratch.PB]; }
@@ -78,7 +80,7 @@ public sealed partial class Depressions
         GpuBuffer cJ = _gdCtl[0], cO = _gdCtl[1], cI = _gdCtl[2];
         var t = _bnTemps;
         GpuBuffer rA = t[0], rB = t[1], cb = t[2], bs = t[3], cc = t[4], sl = t[5], pA = t[6], pB = t[7];
-        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        var pc = new KernelParams((uint)n, mst is null ? 0u : 1u, 0, (uint)log2W);
         uint g = Groups(n), gN = Groups(N);
         steps.Add(new(Bn("bn_rcv"), [hk, rA], pc, g));
         RecordJumps(steps, T("t_jump_self"), rA, rB, new KernelParams((uint)n, 0, 0, 0), g, JumpBatches(n), cJ);
@@ -91,11 +93,105 @@ public sealed partial class Depressions
             steps.Add(new(Bn("bn_edges"), [hk, cc, null, sl], pc, 0, cO));
             steps.Add(new(Bn("bn_hook"), [sl, cc, pA, cO], pc, 0, cO));
             steps.Add(Loop(cO, gN, 0, last: r == rounds - 1));     // no hook: done
-            steps.Add(new(Bn("bn_mutual"), [pA, pB, null], pc, 0, cO));
+            steps.Add(new(Bn("bn_mutual"), [pA, pB, mst], pc, 0, cO));
             RecordJumps(steps, Bn("bn_jump"), pB, pA, pc, gN, inner, cI, parent: cO);
             steps.Add(new(Bn("bn_update"), [pB, bs], pc, 0, cO));
         }
-        steps.Add(new(Bn("bn_final"), [hk, cb, bs, W], pc, g));
+        if (mst is null) steps.Add(new(Bn("bn_final"), [hk, cb, bs, W], pc, g));
+    }
+
+    /// <summary>Borůvka rounds that hooked in the last recorded fill.</summary>
+    public int RecordedFillRounds() => Math.Max(0, (int)Read(_gdCtl![1], 5)[4] - 1);
+
+    /// <summary>Hooking rounds recorded for the components (0 = 2 ceil(log2 n)).
+    /// The number of rounds depends on the map: 14 at 1024² and 16 at 4096²
+    /// here, so the default leaves a margin of about 3.</summary>
+    public int CompRoundBound;
+
+    /// <summary>ComponentsBasins, recorded: batches of 2 hooking rounds (copy
+    /// P to Q, hook into Q, jump back into P), so the labels end in
+    /// <paramref name="P"/>.</summary>
+    public void RecordComponents(List<GpuDevice.Step> steps, GpuBuffer W, GpuBuffer P, GpuBuffer Q, int log2W, GpuBuffer ctl)
+    {
+        int n = 1 << (2 * log2W);
+        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        uint g = Groups(n);
+        int rounds = CompRoundBound > 0 ? CompRoundBound : 2 * Log2Ceil(n);
+        int batches = (rounds + 1) / 2 + 1;
+        steps.Add(new(Bn("cc_init"), [null, P], pc, g));
+        steps.Add(Loop(ctl, g, 1));
+        for (int b = 0; b < batches; b++)
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                steps.Add(new(Pr("f_copy"), [P, Q], pc, 0, ctl));
+                steps.Add(new(Bn("cc_hook"), [W, P, Q, ctl], pc, 0, ctl));
+                steps.Add(new(Bn("cc_jump"), [Q, P, null, ctl], pc, 0, ctl));
+            }
+            steps.Add(Loop(ctl, g, 0, last: b == batches - 1));
+        }
+    }
+
+    /// <summary>Batches that ran in a recorded loop (control word 4).</summary>
+    public int BatchesRan(GpuBuffer ctl) => (int)Read(ctl, 5)[4];
+
+    /// <summary>
+    /// RunGpu, GPU-driven: the whole pipeline (Borůvka fill, active-tile
+    /// distances, components, receivers, exits, roots, lake statistics,
+    /// drainage area) in one submission. If a loop overflowed its bound, the
+    /// host-driven pipeline (same methods) runs instead, in a fresh instance.
+    /// Per-stage times are not available (NaN); DistPasses is the recorded
+    /// bound of active-tile rounds.
+    /// </summary>
+    Result RunGpuDriven(int log2W, uint seed, uint octaves)
+    {
+        int w = 1 << log2W, n = w * w;
+        uint g = Groups(n);
+        var pc = new KernelParams((uint)n, octaves, seed, (uint)log2W);
+        var pc0 = new KernelParams((uint)n, 0, 0, 0);
+        var h = Temp(n); var hk = Temp(n); var W = Temp(n);
+        var dA = Temp(n); var lA = Temp(n); var lB = Temp(n);
+        var rcv = Temp(n); var eA = Temp(n); var eB = Temp(n);
+        var rcv0 = Temp(n); var dummy = Temp(n); var rA = Temp(n); var rB = Temp(n);
+        var stats = Temp(4L * n);
+        GpuBuffer cC = Ctl(), cE = Ctl(), cR = Ctl();
+        var st = new List<GpuDevice.Step> { ClearStatus(), new(Pr("f_height"), [h], pc, g), new(T("t_init"), [h, hk, W], pc, g) };
+        RecordFillBasins(st, hk, W, log2W);
+        st.Add(new(T("t_flat_init"), [W, dA, lA], pc, g));
+        RecordDistBlocks(st, W, dA, log2W);
+        RecordComponents(st, W, lA, lB, log2W, cC);
+        st.Add(new(T("t_receiver"), [W, dA, rcv, eA], pc, g));
+        RecordJumps(st, T("t_jump_self"), eA, eB, pc0, g, JumpBatches(n), cE);
+        st.Add(new(Pr("f_receiver"), [h, rcv0, dummy], pc, g));
+        st.Add(new(T("t_root_init"), [rcv0, rA], pc, g));
+        RecordJumps(st, T("t_jump_self"), rA, rB, pc0, g, JumpBatches(n), cR);
+        st.Add(Fill(stats, 4 * n, 0));
+        st.Add(new(T("t_lake_count"), [W, lA, hk, stats], pc, g));
+        st.Add(new(T("t_catchment"), [rA, lA, null, stats], pc, g));
+        var area = RecordAccumulate(st, rcv, n);
+        int recorded = st.Count;
+        RunAll(st);
+        if (!StatusOk())
+        {
+            using var host = new Depressions(_dev) { UseBasins = true, UseBlocks = true };
+            var r = host.RunGpu(log2W, seed, octaves);
+            GpuUs += host.GpuUs;
+            r.Us = GpuUs;
+            r.FellBack = true;
+            r.Recorded = recorded;
+            return r;
+        }
+        int w8 = TileRoundBound > 0 ? TileRoundBound : Math.Max(64, w / 8);
+        var res = new Result
+        {
+            FillPasses = RecordedFillRounds(), DistPasses = w8, LabelPasses = 2 * BatchesRan(cC),
+            ExitRounds = 4 * BatchesRan(cE), RootRounds = 4 * BatchesRan(cR), AccumRounds = BatchesRan(_acTemps![5]),
+            Us = GpuUs, FillUs = double.NaN, DistUs = double.NaN, LabelUs = double.NaN, Recorded = recorded,
+        };
+        res.HeightBits = Read(h, n); res.W = Read(W, n); res.Dist = Read(dA, n); res.Label = Read(lA, n);
+        res.Receiver = Read(rcv, n); res.Exit = Read(eA, n); res.Root = Read(rA, n); res.Area = Read(area, n);
+        res.Stats = Read(stats, 4 * n);
+        return res;
     }
 
     /// <summary>DistBlocks, recorded: a fixed number of active-tile rounds

@@ -1,0 +1,75 @@
+name: Hardware report
+description: Self-test result from one machine (any GPU, any verdict). See docs/hardware-report.md.
+title: "Hardware report: <GPU model>, <driver version>"
+labels: ["hardware report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A failing device is as useful as a passing one: it marks where the rules stop.
+        How to run the self-test: [docs/hardware-report.md](https://github.com/gpu-bitexact/gpu-bitexact/blob/HEAD/docs/hardware-report.md).
+        Read `report.md` before you paste it. It holds device names, ids, driver versions and timing ratios. It holds no user names, paths or serial numbers.
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU(s) and driver(s)
+      description: As in report.md, for example "Radeon RX 9070 XT, AMD proprietary 26.11.2".
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: Windows 11 24H2 / Ubuntu 24.04 / ...
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Which self-test
+      options:
+        - C# (tools/SelfTest)
+        - C++ (tools/SelfTestCpp, bitexact-selftest-cpp)
+        - both
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Vulkan SDK / slangc version and repository commit
+      description: "`slangc -v` and `git rev-parse --short HEAD`, or the tester package name if you used one."
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: Verdict per device (from the summary)
+      multiple: true
+      options:
+        - "YES: bit-identical to the CPU reference"
+        - "NO: (reason line below)"
+        - "PASS, software implementation"
+        - the self-test crashed or did not finish
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Self-test summary
+      description: Paste report.md here. Attach report.json (drag it into this box).
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: unusual
+    attributes:
+      label: Anything unusual
+      description: Laptop power mode, overclocking, a preview driver, a translation layer (MoltenVK, a VM), several GPUs.
+  - type: textarea
+    id: optional
+    attributes:
+      label: Optional runs
+      description: compare.md / exhaustive.md / features.md from tools/BitExactCheck, or "not run".
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that did not match, error messages, crashes.

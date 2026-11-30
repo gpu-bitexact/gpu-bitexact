@@ -1,0 +1,101 @@
+# Changelog
+
+The version is that of the Slang library (`slang/VERSION`). The harness,
+self-tests and documentation change with it. Measurements are in
+[REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
+commit.
+
+## Unreleased
+
+Library unchanged (0.8.0).
+
+### Harness
+
+- Components (equal-W labels), the lake spill tree (Borůvka on the raw
+  saddle keys) and the sediment rounds of the erosion step are recorded
+  GPU-driven too, so no loop of the pipeline waits for the host.
+  - `depressions --methods 4`: the whole depression pipeline in one
+    submission.
+  - `spilltree`: a GPU-driven row next to the host-driven one.
+  - `gpudriven --sediment G:rounds`: erosion with deposition, GPU-driven.
+  - Same bits as the host-driven runs and the CPU reference
+    (REPORT, round 9).
+- `bitexact-check` exits with code 3 when a bit-identity check fails
+  (audit, Slang CPU target, terrain pipelines). The Markdown output is
+  unchanged.
+- C# self-test: `--accept-software` counts a passing software device for the
+  exit code (CI only).
+- Fixed: `slangcpu` crashed because four division kernels of the suite
+  (`b_div_normal`, `b_div_rcp`, `b_div_det`, `b_div_normal_det`) were
+  missing from the CPU export. All four now match.
+
+### Results
+
+- Self-test v3 on AMD LLPC (Radeon 880M 25.12.1, RX 9070 XT 26.11.2): YES,
+  all probe entries and the 1024² depressions identical. The control
+  without float controls still fails entry 3, so the RTE declaration is the
+  fix (REPORT R9.4).
+
+### Repository
+
+- CI workflow: C# build; every shader compiled, `spirv-val` and the audit
+  with its bad samples; the Slang CPU target against the C# reference;
+  self-tests and 1024² terrain checks on Mesa lavapipe (regression only, not
+  GPU evidence).
+- Hardware report issue template, CONTRIBUTING.md, this changelog.
+
+## 0.8.0 (2026-11-30)
+
+### Library
+
+- `bxLoop` (`slang/bx_basins.slang`) and the `bn_loop` kernel: loop control
+  for pipelines recorded without the host between rounds. A loop is recorded
+  as a fixed number of batches with indirect dispatches; `bxLoop` sets the
+  group count to 0 once a batch changes nothing. A sticky status word
+  reports a loop that needed more batches than recorded.
+- `softDivDet`, `softDivDetBits` and `softDivNormalDet`,
+  `softDivNormalDetBits` (`slang/bx_softmath.slang`): correctly rounded
+  division without hardware division. The estimate is the `detRcp`
+  reciprocal times the numerator plus one residual step. 0 mismatches over
+  all 2^32 dividends and all 2^32 divisors on NVIDIA and AMD, and the slow
+  path never ran. On NVIDIA under RoundingModeRTE it is 8% faster than
+  `softDivFast`; on the AMD iGPU 25% slower. The defaults do not change.
+- `detRcpSignificand` is public (`slang/bx_detmath.slang`).
+
+### Harness
+
+- `gpudriven`: erosion steps host-driven against GPU-driven. Three 4096²
+  steps take one submission instead of 280, with the same bits.
+- Compact buffer plan: later stages borrow the Borůvka scratch, 76 B per
+  cell (1216 MiB at 4096²) instead of 136.
+- `GpuDevice.RunSequence` shares descriptor sets between steps with the same
+  buffers; up to 65536 steps per command buffer.
+
+## 0.7.0 (2026-11-30)
+
+### Library and build
+
+- **Every module must declare RoundingModeRTE 32.** On AMD's LLPC compiler
+  (Radeon 880M, 25.12.1; RX 9070 XT, 26.11.2), a module without any
+  float-controls execution mode had `int(floor(x + 0.5))` evaluated without
+  rounding `x + 0.5`, so `softExp2(0.49999997)` came out half the CPU value.
+  Any float-controls mode fixed it.
+  - slangc has no option for it: `scripts/Add-SpirvRte.ps1` and
+    `SpirvPatch.AddRoundingModeRte` (C#) add the execution mode and the
+    capability, with byte-identical results. `build-shaders.ps1` and both
+    examples apply it.
+  - `SpirvAudit` rejects an entry point without it. `DeviceProbe` and the
+    C++ self-test reject a device without `shaderRoundingModeRTEFloat32`.
+- Under RTE, NVIDIA 610.74 also keeps subnormals and rounds hardware
+  division correctly (2.75× slower). The software divisions that use it as an
+  estimate became 17–26% slower, `softPow` 14%; fBm 9–20% faster. Every
+  library result keeps its bits.
+
+### Self-test
+
+- Self-test v3: the shipped probe declares RTE; the diagnostics keep the
+  old form without float controls for comparison.
+- Self-test v2 (same release): per-entry diagnostics and several compile
+  variants. First external results of the C++ self-test: RTX 3050 Ti
+  Laptop, RTX 5080, Radeon 880M, RX 9070 XT (also through Dozen), Intel UHD
+  (Tiger Lake).

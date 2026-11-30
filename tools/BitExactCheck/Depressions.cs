@@ -31,6 +31,9 @@ public sealed partial class Depressions : IDisposable
     /// <summary>Flat distance by active tiles (terrain.slang, bk_*): the tile
     /// relaxation, but each round only on tiles whose halo changed.</summary>
     public bool UseBlocks;
+    /// <summary>RunGpu records the whole pipeline GPU-driven (DepressionsGpuDriven.cs):
+    /// Borůvka, active tiles, hooking, one submission.</summary>
+    public bool GpuDriven;
 
     public Depressions(GpuDevice dev)
     {
@@ -313,10 +316,13 @@ public sealed partial class Depressions : IDisposable
         public uint[] HeightBits = [], W = [], Dist = [], Label = [], Receiver = [], Exit = [], Root = [], Area = [], Stats = [];
         public int FillPasses, DistPasses, LabelPasses, ExitRounds, RootRounds, AccumRounds;
         public double Us, FillUs, DistUs, LabelUs;
+        public bool FellBack;
+        public int Recorded;
     }
 
     public Result RunGpu(int log2W, uint seed, uint octaves)
     {
+        if (GpuDriven) return RunGpuDriven(log2W, seed, octaves);
         int w = 1 << log2W, n = w * w;
         uint g = Groups(n);
         var pc = new KernelParams((uint)n, octaves, seed, (uint)log2W);
@@ -573,16 +579,18 @@ public sealed partial class Depressions : IDisposable
         foreach (var (lg, cpu) in cpuCache)
             foreach (int method in methods ?? [0])
             {
-                // 0: relaxation everywhere; 1: basins + hooking; 2: basins + hooking + frontier BFS
+                // 0: relaxation everywhere; 1: basins + hooking; 2: basins + hooking + frontier BFS;
+                // 3: basins + hooking + active tiles; 4: as 3, GPU-driven (one submission)
                 bool basins = method >= 1;
                 int n = 1 << (2 * lg);
                 log($"  depressions {1 << lg}² on {dev.Info.Name}, method {method}");
-                using var d = new Depressions(dev) { UseBasins = basins, UseFrontier = method == 2, UseBlocks = method == 3 };
+                using var d = new Depressions(dev) { UseBasins = basins, UseFrontier = method == 2, UseBlocks = method >= 3, GpuDriven = method == 4 };
                 var g = d.RunGpu(lg, 0xF10Au, 8);
                 string Cell(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
                 string cmp = string.Join(" / ", new[] { Cell(g.HeightBits, cpu.HeightBits), Cell(g.W, cpu.W), Cell(g.Dist, cpu.Dist), Cell(g.Label, cpu.Label),
                     Cell(g.Receiver, cpu.Receiver), Cell(g.Exit, cpu.Exit), Cell(g.Root, cpu.Root), Cell(g.Area, cpu.Area), Cell(g.Stats, cpu.Stats) });
-                string mname = method switch { 0 => "relaxation / relaxation / relaxation", 1 => "Borůvka / relaxation / hooking", 2 => "Borůvka / BFS frontier / hooking", _ => "Borůvka / active tiles / hooking" };
+                Check.Expect(cmp.Split(" / ").All(x => x == "="), $"depressions {1 << lg}² method {method} on {dev.Info.Name}: differs from the CPU");
+                string mname = method switch { 0 => "relaxation / relaxation / relaxation", 1 => "Borůvka / relaxation / hooking", 2 => "Borůvka / BFS frontier / hooking", 3 => "Borůvka / active tiles / hooking", _ => $"GPU-driven: Borůvka / active tiles / hooking, 1 submission, {g.Recorded} steps{(g.FellBack ? ", FELL BACK" : "")}; dist = recorded bound" };
                 sb.AppendLine($"| {1 << lg}² | {mname} | {cmp} | {g.Us / 1000:F1} ({g.FillUs / 1000:F1} / {g.DistUs / 1000:F1} / {g.LabelUs / 1000:F1}) | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
             }
         return sb.ToString();

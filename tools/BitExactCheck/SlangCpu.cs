@@ -28,6 +28,7 @@ public sealed unsafe class SlangCpuLib : IDisposable
         ["b_div_fast"] = 40, ["b_sqrt_fast"] = 41, ["b_exp_hw"] = 42, ["b_exp_soft"] = 43, ["b_log_hw"] = 44,
         ["t_noiseq"] = 14, ["t_noisesafe"] = 15, ["t_logcmp"] = 16, ["b_fbmq"] = 50,
         ["b_log_soft"] = 45, ["b_atan2_hw"] = 46, ["b_atan2_soft"] = 47, ["b_pow_hw"] = 48, ["b_pow_soft"] = 49,
+        ["b_div_normal"] = 51, ["b_div_rcp"] = 52, ["b_div_det"] = 53, ["b_div_normal_det"] = 54,
     };
 
     static SlangCpuLib? _reference;
@@ -122,6 +123,9 @@ public static class SlangCpuCheck
                         if (eq) same++;
                         else if (tc.FloatLanes[k]) maxUlp = Math.Max(maxUlp, Ulp.Distance(g, w));
                     }
+                    // Libraries built to contract on purpose (-Hazard, "fast" in the name) are not checked.
+                    Check.Expect(same == tc.Count || tc.Expectation != "exact" || lib.Path.Contains("fast"),
+                        $"slangcpu: {tc.Id} lane {tc.Lanes[k]} in {System.IO.Path.GetFileName(lib.Path)}: {same}/{tc.Count} identical");
                     cells[k].Add(same == tc.Count ? "=" : $"{same}/{tc.Count}" + (tc.FloatLanes[k] && maxUlp != long.MaxValue ? $" ≤{maxUlp}ulp" : ""));
                 }
             }
@@ -134,6 +138,8 @@ public static class SlangCpuCheck
         {
             var got = new U4[DeviceProbe.Count];
             lib.Run("probe", DeviceProbe.Inputs(), got, 0, 0);
+            Check.Expect(DeviceProbe.Digest(got) == DeviceProbe.ExpectedDigest || lib.Path.Contains("fast"),
+                $"slangcpu: probe digest of {System.IO.Path.GetFileName(lib.Path)} is not the pinned one");
             sb.AppendLine($"| probe | digest | {System.IO.Path.GetFileNameWithoutExtension(lib.Path)}: 0x{DeviceProbe.Digest(got):X16} (pinned 0x{DeviceProbe.ExpectedDigest:X16}) | |");
         }
         foreach (var l in libs) l.Dispose();

@@ -63,6 +63,10 @@ export __extern_cpp int bx_run_at(int kernel, uint4* inp, uint4* outp, int n, ui
         case 47: r = bAtan2Soft(i, iters, seed); break;
         case 48: r = bPowHw(i, iters, seed); break;
         case 49: r = bPowSoft(i, iters, seed); break;
+        case 51: r = bDivNormal(i, iters, seed); break;
+        case 52: r = bDivRcp(i, iters, seed); break;
+        case 53: r = bDivDet(i, iters, seed); break;
+        case 54: r = bDivNormalDet(i, iters, seed); break;
         case 30: r = xUnary(base + uint(j)); break;
         case 31: r = xFast(base + uint(j)); break;
         case 32: r = xTransc(base + uint(j)); break;
