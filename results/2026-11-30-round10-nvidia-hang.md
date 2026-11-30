@@ -34,6 +34,14 @@ other applications on the same desktop.
   the first dispatch therefore reports a "hang" on lavapipe that is only
   compilation; warm up with one dispatch, or allow minutes
   (`spvrun --repeat`). The kernel hangs on the 3080 Ti only.
+- **No out-of-bounds index on the path AMD takes.** Every access chain
+  with a dynamic array index (242: 222 into runtime arrays of storage
+  buffers, 20 into function-local arrays of 18 and 25 elements) was
+  instrumented to count indices at or past the length. On AMD: 0 of them,
+  result bit-identical. This covers AMD's control path for this point only,
+  and not reads of uninitialised memory. So far nothing points at the
+  kernel rather than the NVIDIA driver, and nothing proves the driver wrong
+  either.
 - **Not a runaway structured loop.** Every back-edge block of all 305 loops
   was instrumented with a counter in a storage buffer. Past a limit the
   back edge branches to the loop's merge block instead, and the first loop
