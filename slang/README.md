@@ -12,7 +12,12 @@ slangc my.slang -I path/to/slang -target spirv -fvk-use-entrypoint-name -fp-mode
 
 `-fp-mode precise` is required: it puts `NoContraction` on every float add,
 sub and mul (RULES.md §2 in the repository explains why and what happens
-without it). The rules hold for Vulkan SPIR-V built this way only, not for
+without it). So is the execution mode `RoundingModeRTE 32` on every entry
+point. slangc has no option for it: patch the SPIR-V after compiling, with
+`scripts/Add-SpirvRte.ps1 my.spv` or `SpirvPatch.AddRoundingModeRte` (C#).
+Without it, AMD's LLPC compiler evaluated `int(floor(x + 0.5))` without
+rounding `x + 0.5`, which changed `softExp2` (round 7). The device must
+report `shaderRoundingModeRTEFloat32`. The rules hold for Vulkan SPIR-V built this way only, not for
 WebGPU/WGSL, GLSL, Metal or D3D.
 
 | module | contents |
@@ -27,7 +32,7 @@ WebGPU/WGSL, GLSL, Metal or D3D.
 | `bx_basins_cpu` | `CpuWords`, the pointer view of `IWords`, for `slangc -target cpp` / `sharedlib` builds only |
 | `bx_basins_kernels` | ready-to-compile GPU kernels for `bx_basins` (the one file here that declares bindings, see below) |
 
-`VERSION` holds the version of this directory (0.6.0: `bx_basins` added).
+`VERSION` holds the version of this directory (0.7.0: RoundingModeRTE required; 0.6.0: `bx_basins` added).
 Replace the directory as a whole.
 
 Defines (all optional):

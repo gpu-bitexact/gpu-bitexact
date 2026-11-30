@@ -1,11 +1,24 @@
 # Report, round 7 (2026-11-30): external devices, self-test v2
 
 **Answer.** Three NVIDIA generations pass. Two AMD GPUs and one Intel GPU
-fail the probe, each in one lane. Both AMD failures follow the compiler
-(LLPC), not the GPU. The likely cause is one fused add in softSin, but GPU
-data must still confirm it. Self-test v2 collects that data and carries fix
-candidates. Until a fix is confirmed, the self-test rejects these devices,
-and they use the CPU path.
+failed the probe, each in one lane.
+
+- **AMD.** Both failures follow the LLPC compiler, not the GPU. Self-test v2
+  found the cause on the Radeon 880M (R7.4): with no float-controls
+  execution mode, LLPC evaluates `int(floor(x + 0.5))` without rounding
+  `x + 0.5` first. Declaring RoundingModeRTE fixes it.
+- **Confirmed twice.** The RX 9070 XT (26.11.2, LLPC) fails the same part,
+  and RTE fixes it there as well.
+- **The fix is now the rule.** Every module declares RoundingModeRTE 32. The
+  audit requires it, and the self-test requires device support for it.
+- **What the declaration changes on this machine.**
+  - AMD and lavapipe: nothing.
+  - NVIDIA: the library's results are the same. The driver now keeps
+    subnormals and makes hardware `a/b` correctly rounded.
+  - The cost (R7.5): division through the hardware estimate gets 17–26%
+    slower and softPow 14%. The fBm gets 9–20% faster.
+- **Open.** The Intel cause. Self-test v3 ships the RTE modules.
+- **Retracted.** The softSin fusion hypothesis of R7.2 was wrong.
 
 ## R7.1 External devices
 
@@ -42,13 +55,15 @@ reference of the probe parts under changed rules.
 - **Global fusing.** FMA contraction everywhere changes 22 contraction
   detectors, and both failing devices pass those. So neither cause is
   global.
-- **AMD.** softSin and softExp2 were written out with 19 numbered
-  multiply-add sites, and each site was fused on its own. Only one site
+- **AMD (wrong, see R7.4).** softSin and softExp2 were written out with 19
+  numbered multiply-add sites, and each site was fused on its own. Only one site
   gives exactly 1/64: the last add of the sine polynomial,
   `s = r + (r*z)*P`, which changes entry 43 (c = 0x3F05B44D ≈ 0.5223).
   Other sites change 0, 2, 3, 17 or 27 entries. Small-term fusions are
   usually absorbed by the final rounding, so a fusion at one site can
-  produce a single mismatch.
+  produce a single mismatch. The device data then showed entry 3 in
+  softExp2, not entry 43 in softSin, and no fusion at all. Matching a count
+  was not enough. The breakdown by part was needed.
 - **Intel.** Fused lerps and fused fade5, in any combination, change 29–43
   of 64 fBm values, not 3. So the Intel failure is neither of these, nor
   flushing.
@@ -117,13 +132,124 @@ Four findings:
      probe passes.
    - Not narrowed down yet (open question).
 
+## R7.4 The cause on AMD LLPC: int(floor(x + 0.5))
+
+v2 on the Radeon 880M (25.12.1, LLPC):
+
+- **The probe.** Entry 3 differs in the softmath lane. The input is
+  a = 0x3FFFFFFF, so softExp2 gets x = a·0.25 = 0x3EFFFFFF (0.49999997).
+  The GPU returns 0x3F3504F3, the CPU 0x3FB504F3. They differ only in the
+  exponent field.
+- **The breakdown.** Only two of 163 parts differ: the softExp2 result, and
+  its exponent field `int(p exponent) + int(n)` (0x7E against 0x7F).
+  - `n = floor(x + 0.5)` is the same as on the CPU: 1.0. The exact sum
+    1 − 2^-25 lies halfway between 1 − 2^-24 and 1, and RTE rounds it to 1.
+  - `f = x − n` and the polynomial `p` are the same too.
+  - So the float n is right and its integer conversion is not. The
+    conversion was evaluated as if `x + 0.5` had not been rounded:
+    floor(0.99999997) = 0.
+- **CPU check.** Taking that integer from the exact sum (double) changes
+  exactly one of the 64 entries, entry 3, to exactly 0x3F3504F3.
+- **The variants.** Every variant that declares a float-controls execution
+  mode gives 0 parts differing: RoundingModeRTE, DenormPreserve,
+  FlushToZero, all float controls, or float_controls2. The variants without
+  one (the shipped kernel, inlined estimates, `-O0`) differ in the same two
+  parts. One fix candidate differs as well; the other fix candidates do not.
+  The compiler's choice depends on the surrounding code.
+- **Duplicates.** None: the 880M is listed once.
+
+**Fix.** Every module declares `RoundingModeRTE 32` (`scripts/Add-SpirvRte.ps1`,
+applied by `scripts/build-shaders.ps1` and `tools/SelfTestCpp/build.ps1`;
+slangc has no option for it).
+
+- **Why RTE.** It is the one mode that every device seen reports
+  (`shaderRoundingModeRTEFloat32`), and it is what the library assumes.
+  NVIDIA supports neither DenormPreserve nor FlushToZero, so declaring
+  those would be invalid there.
+- **Audit.** `SpirvAudit` rejects an entry point without the mode, and a
+  fixture without it is rejected.
+- **Self-test.** `DeviceProbe` and the C++ self-test reject a device without
+  RTE support.
+- **Library.** Unchanged. The same pattern in softExp and in the 2^x step of
+  softPow is covered by the same declaration. The select-barrier candidates
+  of R7.3 are not adopted.
+- **Bits and cost.** On this machine, declaring RTE changes no library result
+  (R7.5). On NVIDIA it changes some hardware-dependent results toward the
+  CPU, and it changes the cost.
+
+v2 on the RX 9070 XT (26.11.2, LLPC; the tester had updated the driver from
+26.10.1) gives the same picture.
+
+- **Parts.** Entry 3 fails in the same two parts, with the same bits
+  (0x3F3504F3 against 0x3FB504F3; 0x7E against 0x7F).
+- **Variants.** Every variant with a float-controls mode gives 0 parts
+  differing. The shipped kernel, the inlined estimates and `-O0` fail.
+- **Depressions.** The 1024² pipeline is bit-identical, at 16.0 ms GPU time.
+- **Compiler choice.** This machine's RDNA2 GPU runs the same driver version,
+  26.11.2, with AMD's proprietary compiler. The driver picks the compiler by
+  GPU generation.
+
+## R7.5 RoundingModeRTE on this machine: bits and cost
+
+**Bits.**
+
+- **C# harness.** `probe`, `depressions` (1024² and 4096²) and `basinlib`
+  are all bit-identical to the CPU with the RTE modules. `compare` and
+  `prims` were also run with the RTE modules and with the round-6 modules
+  without float controls.
+- **AMD 26.11.2:** both runs are identical in every cell.
+- **NVIDIA 610.74, precise.** Every library function is unchanged. The cells
+  that changed all moved to "=", bit-identical to the CPU:
+  - `t_denorm` add/sub/mul on subnormals;
+  - plain float `grad2`/`grad3`/`gradNoise3`/fBm at tiny coordinates
+    (|x| < 2^-20);
+  - hardware `a/b`, alone and in a chain.
+
+  Hardware `atan2` changed slightly (still unreliable). NVIDIA therefore
+  stopped flushing subnormals once the module declared a float-controls
+  mode, although it reports `shaderDenormPreserveFloat32 = false`. RULES §5
+  records this as observed, not guaranteed.
+- **C++ self-test v3, diagnostics.** The probe is identical on NVIDIA, AMD
+  and lavapipe in every variant with NoContraction.
+
+**Cost.** GPU time per dispatch, median, `bench --api 1.4`, mean of two
+interleaved runs of each module set. Only kernels that changed by more than
+3% are listed.
+
+| kernel | NVIDIA without → with RTE (µs) | ratio | AMD ratio |
+|---|---|---|---|
+| hardware `a/b` (64 chained) | 115.7 → 318.5 | 2.75 | 1.00 |
+| softDivFast | 920 → 1160 | 1.26 | 1.00 |
+| softDivNormal | 839 → 983 | 1.17 | 1.00 |
+| softDivRcp | 963 → 1152 | 1.20 | 1.00 |
+| Dekker division | 1808 → 2018 | 1.12 | 1.03 |
+| softPow | 3982 → 4548 | 1.14 | 1.01 |
+| pow, rational variant | 3068 → 3760 | 1.23 | 1.00 |
+| softAtan2 | 3675 → 3919 | 1.07 | 1.00 |
+| fBm (float) | 559 → 511 | 0.91 | 1.00 |
+| fBm (fixed point) | 1077 → 857 | 0.80 | 1.00 |
+| hardware atan2 | 824 → 821 | 1.00 | 1.20 |
+
+- **Why NVIDIA's division is slower.** Its hardware division is now
+  correctly rounded, and the fast software division uses it as the
+  estimate.
+- **Other kernels.** Everything else is within ±3% on both GPUs. The
+  exceptions are two single-run outliers on NVIDIA: softLog (2204 µs in one
+  run, 1924–1959 µs in the other three) and the rational `powv` (3166 µs in
+  one run, 2676–2724 µs in the other three). The
+  depression pipeline (C++ self-test, 1024²) went from 28.5 to 26.6 ms
+  GPU time on NVIDIA and is unchanged on AMD.
+- **What to change, if division cost matters.** The estimate could come
+  from an operation that RTE does not slow down. Not done; open question.
+
 ## Open questions after round 7
 
-- **AMD, LLPC.** Which part fails on the 880M and the RX 9070 XT, and does
-  `fix 3` pass there? If it does, the barrier goes into bx_softmath: every
-  product of the softSin/softCos/softExp2 polynomials, plus the other
-  polynomial functions, after measuring the cost. If it does not, these
-  drivers are rejected (CPU path) and the case goes to AMD.
+- **AMD, LLPC.** Answered and confirmed on two GPUs (R7.4). Worth
+  reporting to AMD: a conversion that ignores the rounding of its input
+  when no float-controls mode is declared.
+- **NVIDIA division under RTE** is 17–26% slower (R7.5). Is there an
+  estimate that RTE does not slow down, e.g. a reciprocal seed from integer
+  bits plus Newton steps in mul/add?
 - **Intel UHD (Tiger Lake).** Which octave and which intermediate differ, and
   is the GPU listed twice because one driver is registered twice?
 - **NVIDIA, real calls.** Narrow down the wrong values in the kernel with

@@ -24,6 +24,10 @@ public sealed record AuditResult(IReadOnlyList<AuditFinding> Findings, IReadOnly
 /// FMix, SmoothStep, Fma, FMin/FMax (signed zeros and NaN are left to the
 /// implementation), subgroup and group operations, float atomics,
 /// RelaxedPrecision, FPFastMathMode / FPFastMathDefault with any flag set.
+/// Every checked entry point must also declare the execution mode
+/// RoundingModeRTE 32: AMD's LLPC compiler, without any float-controls mode,
+/// turned int(floor(x + 0.5)) into a conversion that skips the rounding of
+/// x + 0.5 (round 7). scripts/Add-SpirvRte.ps1 adds the mode.
 /// Only functions reachable from the given entry points (all, by default) are
 /// checked, so a module may carry test kernels that use hardware math.
 /// </summary>
@@ -97,6 +101,7 @@ public static class SpirvAudit
         var calls = new Dictionary<uint, HashSet<uint>>();
         uint glsl = uint.MaxValue, current = 0;
         var fmDefault = new List<uint>();
+        var rte = new HashSet<uint>();
         for (int i = 5; i < w.Length;)
         {
             uint op = w[i] & 0xFFFF, n = w[i] >> 16;
@@ -115,6 +120,9 @@ public static class SpirvAudit
                     else if (dec == 0) global.Add(new("(module)", "RelaxedPrecision", 1));
                     else if (dec == 40 && n >= 4 && w[i + 3] != 0) global.Add(new("(module)", $"FPFastMathMode 0x{w[i + 3]:X}", 1));
                     break;
+                case OpExecutionMode when n >= 4 && w[i + 2] == 4462 && w[i + 3] == 32:   // RoundingModeRTE 32
+                    rte.Add(w[i + 1]);
+                    break;
                 case OpExecutionMode when n >= 3 && w[i + 2] == 6028:
                 case OpExecutionModeId when n >= 3 && w[i + 2] == 6028:
                     if (n >= 5) fmDefault.Add(w[i + 4]);
@@ -131,6 +139,9 @@ public static class SpirvAudit
 
         // Reachable functions.
         var roots = entryPoints is null ? entries.Values : entryPoints.Where(entries.ContainsKey).Select(e => entries[e]);
+        foreach (var (name, id) in entries)
+            if (roots.Contains(id) && !rte.Contains(id))
+                global.Add(new(name, "no RoundingModeRTE 32 execution mode", 1));
         var reach = new HashSet<uint>();
         var stack = new Stack<uint>(roots);
         while (stack.Count > 0)

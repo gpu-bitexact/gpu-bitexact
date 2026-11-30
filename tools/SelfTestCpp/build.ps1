@@ -41,6 +41,12 @@ $dvar = [ordered]@{
     'd_o0'       = @('-fp-mode', 'precise', '-DBX_AUDIT', '-O0')
     'd_default'  = @('-fp-mode', 'default', '-DBX_AUDIT')
 }
+# Declared RoundingModeRTE (RULES.md §2) on all but the controls; d_norte and
+# d_preserve_norte are the same compilations without it (as shipped up to v2).
+$noRte = @('d_default', 'd_norte', 'd_preserve_norte')
+$dvar['d_norte'] = $dvar['d_precise']
+$dvar['d_preserve_norte'] = $dvar['d_preserve']
+. (Join-Path $root 'scripts/Add-SpirvRte.ps1')
 $spvFiles = [ordered]@{}
 foreach ($m in 'selftest', 'kernels', 'primitives', 'terrain', 'basins') {
     $f = Join-Path $bin "$m.precise.spv"
@@ -51,6 +57,7 @@ foreach ($v in $dvar.Keys) {
     $f = Join-Path $work "$v.spv"
     & $Slangc $detail -I $lib -target spirv -fvk-use-entrypoint-name @($dvar[$v]) -o $f
     if ($LASTEXITCODE -ne 0) { throw "slangc failed for $v" }
+    if ($noRte -notcontains $v) { Add-SpirvRte -Path $f }
     $spvFiles[$v] = $f
 }
 # Through slangc's GLSL emitter (glslang back end): one module per entry point.

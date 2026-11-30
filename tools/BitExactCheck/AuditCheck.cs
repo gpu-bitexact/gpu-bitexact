@@ -45,9 +45,38 @@ public static class AuditCheck
         Row("good_muladd.precise + RelaxedPrecision", Inject(good, 0, null), null, false);
         Row("good_muladd.precise + FPFastMathMode AllowContract", Inject(good, 40, 0x10000), null, false);
         Row("good_muladd.precise + FPFastMathMode None", Inject(good, 40, 0), null, true);
+        Row("good_muladd.precise without RoundingModeRTE", DropRte(good), null, false);
+        // SpirvPatch.AddRoundingModeRte must restore exactly what the build script wrote.
+        var repatched = SpirvPatch.AddRoundingModeRte(DropRte(good));
+        bool same = repatched.AsSpan().SequenceEqual(good);
+        if (!same) wrong++;
+        Row($"good_muladd.precise without RoundingModeRTE, then SpirvPatch.AddRoundingModeRte ({(same ? "byte-identical to the build output" : "**differs from the build output**")})",
+            repatched, null, true);
+        var def = Load(Path.Combine("audit", "good_muladd.default.spv"));
+        Row("good_muladd.default + SpirvPatch.AddRoundingModeRte (still no NoContraction)", SpirvPatch.AddRoundingModeRte(def), null, false);
         sb.AppendLine();
         sb.AppendLine(wrong == 0 ? "All verdicts as expected." : $"**{wrong} verdicts not as expected.**");
         return sb.ToString();
+    }
+
+    /// <summary>Removes every OpExecutionMode ... RoundingModeRTE (the capability stays).</summary>
+    static byte[] DropRte(byte[] spv)
+    {
+        var w = new uint[spv.Length / 4];
+        Buffer.BlockCopy(spv, 0, w, 0, spv.Length);
+        var o = new List<uint>(w.Take(5));
+        int dropped = 0;
+        for (int i = 5; i < w.Length;)
+        {
+            uint op = w[i] & 0xFFFF, n = w[i] >> 16;
+            if (op == 16 && n >= 3 && w[i + 2] == 4462) dropped++;
+            else o.AddRange(w.Skip(i).Take((int)n));
+            i += (int)n;
+        }
+        if (dropped == 0) throw new InvalidOperationException("no RoundingModeRTE to remove");
+        var b = new byte[o.Count * 4];
+        Buffer.BlockCopy(o.ToArray(), 0, b, 0, b.Length);
+        return b;
     }
 
     /// <summary>Adds OpDecorate %id decoration [operand] for the first decorated id.</summary>

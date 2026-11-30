@@ -1,5 +1,5 @@
 # Builds and runs the C++ example:
-#   shaders.slang   -> shaders.spv    (slangc -fp-mode precise)
+#   shaders.slang   -> shaders.spv    (slangc -fp-mode precise, then RoundingModeRTE: scripts/Add-SpirvRte.ps1)
 #   reference.slang -> reference.cpp  (slangc -target cpp -fp-mode precise: the CPU reference)
 #   main.cpp + reference.cpp -> minimal(.exe)  (clang++ or g++, -ffp-contract=off)
 #
@@ -25,6 +25,9 @@ $env:TMP = $work; $env:TEMP = $work
 
 & $Slangc (Join-Path $here 'shaders.slang') -I $lib -target spirv -fvk-use-entrypoint-name -fp-mode precise -o (Join-Path $here 'shaders.spv')
 if ($LASTEXITCODE -ne 0) { throw 'slangc (spirv) failed' }
+# Declare RoundingModeRTE on every entry point (RULES.md §2; slangc has no option for it).
+. (Join-Path (Split-Path -Parent (Split-Path -Parent $here)) 'scripts/Add-SpirvRte.ps1')
+Add-SpirvRte -Path (Join-Path $here 'shaders.spv')
 & $Slangc (Join-Path $here 'reference.slang') -I $lib -target cpp -fp-mode precise -o (Join-Path $here 'reference.cpp')
 if ($LASTEXITCODE -ne 0) { throw 'slangc (cpp) failed' }
 

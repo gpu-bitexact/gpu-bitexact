@@ -32,7 +32,7 @@ extern "C" void bx_ref_heights(uint32_t* outp, int32_t n, uint32_t octaves, uint
 static PFN_vkGetInstanceProcAddr gipa;
 #define VKF(name) static PFN_##name name;
 #define VK_FUNCS(X) X(vkCreateInstance) X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) \
-    X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
+    X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties) \
     X(vkCreateDevice) X(vkDestroyDevice) X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) \
     X(vkGetBufferMemoryRequirements) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkMapMemory) \
     X(vkCreateShaderModule) X(vkDestroyShaderModule) X(vkCreateDescriptorSetLayout) X(vkDestroyDescriptorSetLayout) \
@@ -276,6 +276,11 @@ int main(int argc, char** argv)
     {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(pds[d], &props);
+        // The module declares RoundingModeRTE (RULES.md §2): the device must support it.
+        VkPhysicalDeviceVulkan12Properties p12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+        VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &p12 };
+        vkGetPhysicalDeviceProperties2(pds[d], &p2);
+        if (!p12.shaderRoundingModeRTEFloat32) { std::printf("%s: no shaderRoundingModeRTEFloat32 -> do not use for shared results\n", props.deviceName); continue; }
         Gpu g;
         if (!setup(g, pds[d], spirv)) { std::printf("%s: setup failed\n", props.deviceName); destroy(g); continue; }
         // 1. Self-test: the probe table, compared with the CPU word for word.

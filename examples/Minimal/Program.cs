@@ -8,7 +8,9 @@ using BitExact.Vulkan;
 const int Side = 256, N = Side * Side;
 const uint Seed = 42, Octaves = 8, OriginX = 1_000_000;
 
-var spirv = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "heights.spv"));
+// Declare RoundingModeRTE on every entry point (RULES.md §2; slangc has no
+// option for it). DeviceProbe's audit rejects a module without it.
+var spirv = SpirvPatch.AddRoundingModeRte(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "heights.spv")));
 using var ctx = new VkContext(Vk.MakeVersion(1, 3));
 using var dev = ctx.Open(0);
 

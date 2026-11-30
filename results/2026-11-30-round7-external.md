@@ -152,3 +152,112 @@ Package: `gbx-tester-v2.zip`, 1,119,118 bytes, SHA-256
 `18b87c4c4a62761ef4fac73f1cee926f2296f3782c513121da84282fd1a3a666`).
 No user names, paths or host names in the package or in the result files
 it writes (checked).
+
+## Radeon 880M, self-test v2 (25.12.1, LLPC)
+
+Probe mismatch (shipped kernel, no float-controls mode):
+
+| entry | lane | input | GPU | CPU |
+|---|---|---|---|---|
+| 3 | softmath | 3FFFFFFF 3FFFFFFF C0800000 00000004 | C0E49977 | C7649977 |
+
+Diagnostics:
+
+| variant | probe | parts differing | parts |
+|---|---|---|---|
+| precise (no float controls) | softmath 1/64 | 2 | entry 3: softExp2(a*0.25) GPU 3F3504F3, CPU 3FB504F3; softExp2 exponent field GPU 7E, CPU 7F |
+| inline-estimates | softmath 1/64 | 2 | the same |
+| O0 | softmath 1/64 | 2 | the same |
+| rte | identical | 0 | |
+| denorm-preserve | identical | 0 | |
+| denorm-ftz | identical | 0 | |
+| all-float-controls | identical | 0 | |
+| fastmath-none | identical | 0 | |
+| via-glsl, contraction-allowed (controls) | contraction 22, fbm 40, softmath 55, integer 37 | 1047 | |
+
+Fix candidates (no float controls): only `fix 2 softExp2` (the `min` barrier) differs, at
+entry 3. The softSin candidates and the softmath-lane candidates do not differ.
+The softSin parts are identical everywhere, so the softSin fusion
+hypothesis above is wrong.
+
+The intermediate words of softExp2 at entry 3 (n = floor(x + 0.5), f, p)
+are identical to the CPU. Only `int(p exponent) + int(n)` differs.
+x = 0x3EFFFFFF (0.49999997), x + 0.5 is exactly halfway between 1 − 2^-24 and
+1, RTE gives 1.0, and floor gives n = 1. The GPU's integer is 0: the
+conversion behaves as if `x + 0.5` were not rounded. CPU check
+(development program): computing that integer as floor of the exact
+(double) sum changes exactly one of the 64 entries, entry 3, to exactly
+0x3F3504F3.
+
+## RX 9070 XT, self-test v2 (26.11.2, LLPC)
+
+The tester had updated the driver from 26.10.1 to 26.11.2. Same probe
+mismatch as the 880M (entry 3, softmath, GPU C0E49977, CPU C7649977). The
+same two parts differ (softExp2 3F3504F3 against 3FB504F3, exponent field
+7E against 7F) in precise, inline-estimates and O0. rte, denorm-preserve,
+denorm-ftz, all-float-controls and fastmath-none: 0 parts differing.
+Depressions 1024²: identical, 16.0 ms. Listed once (no duplicate).
+
+## RoundingModeRTE on this machine
+
+C# harness with the RTE modules (`scripts/build-shaders.ps1` now patches
+every variant except default and fast):
+
+- `probe`: precise passes on both GPUs at API 1.3 and 1.4. `default` is
+  rejected by the audit, which now also reports the missing
+  RoundingModeRTE.
+- `depressions` (1024² and 4096²) and `basinlib`: every output `=`.
+- `audit`: all verdicts as expected. Added rows: good_muladd without RTE is
+  rejected. After `SpirvPatch.AddRoundingModeRte` it passes again, and the
+  result is byte-identical to the build output.
+  `SpirvPatch.AddRoundingModeRte` on the 31 patched modules (from the
+  unpatched round-6 build) is byte-identical to `scripts/Add-SpirvRte.ps1`.
+
+`compare` and `prims`, RTE modules against the round-6 modules (no float
+controls):
+
+- AMD: identical.
+- NVIDIA, precise: cells that became `=` (bit-identical to the CPU):
+  - t_grad/tiny grad2 and grad3;
+  - t_fbm/tiny;
+  - t_noisesafe/tiny, both plain-float lanes;
+  - t_denorm/subnormal x*y, x+y and x−y;
+  - t_hwmath a/b (typical and bits);
+  - b_div_hw chain.
+
+  Hardware atan2 changed slightly (30485 → 30504 and 39193 → 39142
+  identical; still unreliable). The `prims` bits are unchanged; only
+  timings moved.
+
+Bench, `bench --api 1.4 --variants default,precise --rounds 5`, two
+interleaved runs per module set; precise µs (run 1, run 2):
+
+| kernel | NVIDIA without RTE | NVIDIA with RTE | AMD without RTE | AMD with RTE |
+|---|---|---|---|---|
+| b_div_hw | 115.7, 115.7 | 318.5, 318.5 | 1087.0, 1087.9 | 1087.7, 1087.2 |
+| b_div_fast | 923.6, 917.0 | 1155.1, 1164.3 | 12322.3, 12325.8 | 12329.6, 12331.7 |
+| b_div_normal | 839.7, 839.1 | 980.0, 985.1 | 10660.0, 10664.0 | 10664.0, 10664.8 |
+| b_div_rcp | 962.6, 962.6 | 1156.1, 1147.9 | 13231.1, 13234.5 | 13235.0, 13240.8 |
+| b_div_dekker | 1807.4, 1808.3 | 2018.8, 2017.3 | 25906.4, 25916.2 | 26642.6, 26644.0 |
+| b_pow_soft | 4073.0, 3891.3 | 4512.4, 4583.4 | 22418.8, 22417.9 | 22658.7, 22657.4 |
+| b_pow_rat | 3095.3, 3039.7 | 3669.5, 3849.9 | 19497.2, 19499.3 | 19502.4, 19504.8 |
+| b_atan2_soft | 3736.6, 3613.5 | 3884.0, 3954.7 | 33451.6, 33447.8 | 33459.4, 33462.6 |
+| b_fbm | 559.1, 559.1 | 513.0, 508.9 | 12866.4, 12874.0 | 12874.4, 12871.8 |
+| b_fbmq | 1075.2, 1078.3 | 857.1, 857.1 | 17715.5, 17726.5 | 17729.3, 17724.1 |
+| b_atan2_hw | 824.3, 824.3 | 818.2, 824.3 | 9421.1, 9420.6 | 11317.3, 11319.7 |
+
+All other kernels are within ±3%. The exceptions are two single-run
+outliers on NVIDIA (b_log_soft 2204.5 in one RTE run, b_powv_rat 3166.2 in
+one run without RTE). C++ self-test v2 against v3 (`--bench --no-diag`,
+interleaved twice): NVIDIA depressions 1024² 28.4, 28.6 → 26.9, 26.3 ms and
+fBm 148.6, 148.0 → 138.7, 138.6 µs. AMD unchanged (80.9, 79.7 → 80.1,
+79.4 ms).
+
+Self-test v3 on this machine: NVIDIA YES, AMD YES, lavapipe PASS
+(software). Every variant with NoContraction has an identical probe.
+
+Package `gbx-tester-v3.zip`: 1,280,952 bytes, SHA-256
+`b6e94952e2b35bac7a2c1e2266837c77fa1e73303ab2f4a2859ffde9db42b6c1`.
+The executable is 4,070,400 bytes, SHA-256
+`34d7412b6256c7fb56cadd3008ba86d618dea818becc2e65b4e9df94a25467b7`.
+No private strings in the package or in its output (checked).

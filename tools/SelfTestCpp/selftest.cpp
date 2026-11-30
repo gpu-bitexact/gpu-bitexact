@@ -662,8 +662,9 @@ static std::string detailName(int k)
     return "unused";
 }
 
-// SPIR-V patches: explicit float-controls execution modes on every entry point.
-enum : unsigned { P_RTE = 1, P_SZINP = 2, P_FASTMATH_NONE = 4 };
+// SPIR-V patches: more float-controls execution modes on every entry point
+// (RoundingModeRTE itself is added at build time, scripts/Add-SpirvRte.ps1).
+enum : unsigned { P_SZINP = 2, P_FASTMATH_NONE = 4 };
 
 static std::vector<uint32_t> patchSpv(const uint32_t* w, size_t n, unsigned flags)
 {
@@ -687,7 +688,6 @@ static std::vector<uint32_t> patchSpv(const uint32_t* w, size_t n, unsigned flag
     if (!lastCap || !lastMode || entries.empty()) return {};
     std::map<size_t, std::vector<uint32_t>> ins;
     auto cap = [&](uint32_t c) { ins[lastCap].insert(ins[lastCap].end(), { (2u << 16) | 17u, c }); };
-    if (flags & P_RTE) cap(4467);                                          // RoundingModeRTE
     if (flags & P_SZINP) cap(4466);                                        // SignedZeroInfNanPreserve
     if (flags & P_FASTMATH_NONE)
     {
@@ -703,7 +703,6 @@ static std::vector<uint32_t> patchSpv(const uint32_t* w, size_t n, unsigned flag
     for (uint32_t ep : entries)
     {
         auto& at = ins[lastMode];
-        if (flags & P_RTE) at.insert(at.end(), { (4u << 16) | 16u, ep, 4462u, 32u });
         if (flags & P_SZINP) at.insert(at.end(), { (4u << 16) | 16u, ep, 4461u, 32u });
         if (flags & P_FASTMATH_NONE) at.insert(at.end(), { (5u << 16) | 331u, ep, 6028u, f32, zero }); // FPFastMathDefault f32 None
     }
@@ -738,16 +737,17 @@ struct Variant
 };
 #define BLOB(x) kSpv_##x, sizeof kSpv_##x
 static const Variant kVariants[] = {
-    { "precise", "as shipped: slangc -fp-mode precise (NoContraction), no float-controls mode", BLOB(d_precise), BLOB(d_precise), 0, 0, false },
-    { "denorm-preserve", "+ DenormPreserve 32 (-denorm-mode-fp32 preserve)", BLOB(d_preserve), BLOB(d_preserve), 0, N_DP, false },
-    { "denorm-ftz", "+ DenormFlushToZero 32 (-denorm-mode-fp32 ftz)", BLOB(d_ftz), BLOB(d_ftz), 0, N_FTZ, false },
-    { "rte", "+ RoundingModeRTE 32 (SPIR-V patch)", BLOB(d_precise), BLOB(d_precise), P_RTE, N_RTE, false },
-    { "all-float-controls", "+ DenormPreserve, RoundingModeRTE, SignedZeroInfNanPreserve 32", BLOB(d_preserve), BLOB(d_preserve), P_RTE | P_SZINP, N_DP | N_RTE | N_SZ, false },
-    { "fastmath-none", "float_controls2: FPFastMathDefault 32 None, and FPFastMathMode None in place of every NoContraction", BLOB(d_precise), BLOB(d_precise), P_FASTMATH_NONE, N_FC2, false },
-    { "inline-estimates", "hardware estimates inlined (as in the library kernels; no -DBX_AUDIT)", BLOB(d_inline), BLOB(d_inline), 0, 0, false },
+    { "precise", "as shipped: slangc -fp-mode precise (NoContraction) + RoundingModeRTE 32", BLOB(d_precise), BLOB(d_precise), 0, N_RTE, false },
+    { "no-float-controls", "as shipped up to v2: NoContraction, no float-controls execution mode", BLOB(d_norte), BLOB(d_norte), 0, 0, false },
+    { "denorm-preserve-only", "NoContraction + DenormPreserve 32, no RoundingModeRTE", BLOB(d_preserve_norte), BLOB(d_preserve_norte), 0, N_DP, false },
+    { "denorm-preserve", "+ DenormPreserve 32 (-denorm-mode-fp32 preserve)", BLOB(d_preserve), BLOB(d_preserve), 0, N_DP | N_RTE, false },
+    { "denorm-ftz", "+ DenormFlushToZero 32 (-denorm-mode-fp32 ftz)", BLOB(d_ftz), BLOB(d_ftz), 0, N_FTZ | N_RTE, false },
+    { "all-float-controls", "+ DenormPreserve, SignedZeroInfNanPreserve 32", BLOB(d_preserve), BLOB(d_preserve), P_SZINP, N_DP | N_RTE | N_SZ, false },
+    { "fastmath-none", "float_controls2: FPFastMathDefault 32 None, and FPFastMathMode None in place of every NoContraction", BLOB(d_precise), BLOB(d_precise), P_FASTMATH_NONE, N_FC2 | N_RTE, false },
+    { "inline-estimates", "hardware estimates inlined (as in the library kernels; no -DBX_AUDIT)", BLOB(d_inline), BLOB(d_inline), 0, N_RTE, false },
+    { "O0", "slangc -O0 (no slangc optimisation)", BLOB(d_o0), BLOB(d_o0), 0, N_RTE, false },
     { "via-glsl", "control: slangc -emit-spirv-via-glsl (glslang back end, SPIR-V 1.0); its SPIR-V has no NoContraction, so fusing shows here", BLOB(d_glsl_probe), BLOB(d_glsl_detail), 0, 0, true },
-    { "O0", "slangc -O0 (no slangc optimisation)", BLOB(d_o0), BLOB(d_o0), 0, 0, false },
-    { "contraction-allowed", "control: -fp-mode default (no NoContraction); differences are expected where the driver fuses", BLOB(d_default), BLOB(d_default), 0, 0, true },
+    { "contraction-allowed", "control: -fp-mode default (no NoContraction, no float controls); differences are expected where the driver fuses", BLOB(d_default), BLOB(d_default), 0, 0, true },
 };
 
 struct Mismatch { int entry, part; uint32_t gpu, cpu; };
@@ -1031,7 +1031,10 @@ int main(int argc, char** argv)
 
         Dev d;
         bool software = pr.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        if (!open(d, pds[i], r.int64 && r.atom64)) r.verdict = "NO: " + d.error;
+        // The modules declare RoundingModeRTE 32 (RULES.md §2): a device without
+        // it may not run them.
+        if (!r.rte) r.verdict = "NO: shaderRoundingModeRTEFloat32 not supported";
+        else if (!open(d, pds[i], r.int64 && r.atom64)) r.verdict = "NO: " + d.error;
         else
         {
             r.probe = runProbe(d, want);
@@ -1113,7 +1116,7 @@ int main(int argc, char** argv)
 #endif
     std::string cpuRef = cpuOk ? "ok" : fmt("broken, digest 0x%016llX", (unsigned long long)digest);
     std::string audit = "not run in the C++ build (the embedded selftest.precise.spv is the module the C# self-test audits)";
-    std::string scope = "Vulkan SPIR-V compiled with NoContraction (slangc -fp-mode precise); not WebGPU/WGSL";
+    std::string scope = "Vulkan SPIR-V compiled with NoContraction (slangc -fp-mode precise) and RoundingModeRTE 32; not WebGPU/WGSL";
 
     // Benchmarks: bench text shared by both outputs.
     for (auto& r : rows)
@@ -1126,7 +1129,7 @@ int main(int argc, char** argv)
     {
         std::string j = "{\n";
         j += "  \"tool\": \"bitexact-selftest-cpp\",\n";
-        j += "  \"version\": 2,\n";
+        j += "  \"version\": 3,\n";
         j += "  \"date\": " + jsonStr(date) + ",\n";
         j += "  \"os\": " + jsonStr(osName()) + ",\n";
         j += "  \"runtime\": " + jsonStr(runtime) + ",\n";

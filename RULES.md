@@ -65,6 +65,45 @@ without NoContraction "a + b - a may be implemented as b", and that with it
   jondgoodwin/cone; we confirm it on 2026.17.)
 - `-fp-mode fast` produced byte-identical SPIR-V to `-fp-mode default`.
   [measured]
+- **Declare `RoundingModeRTE 32`** on every entry point
+  (`scripts/Add-SpirvRte.ps1`; slangc has no option for it, so
+  `scripts/build-shaders.ps1` patches its output). The audit rejects a module
+  without it, and the self-test rejects a device without
+  `shaderRoundingModeRTEFloat32`. Every device seen so far has it.
+  - Why [measured, Radeon 880M, 25.12.1, LLPC]: with no float-controls
+    execution mode, the probe gets one softExp2 value wrong, for input
+    x = 0.49999997. In the self-test's breakdown of that value, `floor(x + 0.5)`
+    is right as a float (1.0, the RTE sum), and so are `f` and the
+    polynomial. Only `int(floor(x + 0.5))` comes out as 0: the compiler
+    evaluated the conversion without rounding `x + 0.5` first.
+  - Reproduced on the CPU by computing that integer from the exact sum: of
+    the 64 probe entries, exactly this one changes, to exactly the GPU's
+    value.
+  - Declaring RoundingModeRTE removed it, and so did DenormPreserve,
+    FlushToZero, all float controls, or FPFastMathDefault None, each on its
+    own: 0 parts differ, the shipped kernel included.
+  - RTE is the mode to declare because it states what the library assumes
+    and every device has it. NVIDIA reports neither DenormPreserve nor
+    FlushToZero, so declaring those would be invalid there.
+  - [measured] What declaring it changed on this machine
+    (`results/2026-11-30-round7-external.md`):
+    - AMD 26.11.2 and lavapipe: no bit.
+    - NVIDIA 610.74, the library's exact functions on normal inputs, the
+      probe and the depression pipeline: no bit.
+    - NVIDIA otherwise switched to stricter arithmetic. Subnormal operands
+      and results were kept, although it reports
+      `shaderDenormPreserveFloat32 = false`: the `t_denorm` add/sub/mul
+      tests and the plain float noise at tiny coordinates now match the
+      CPU. Its hardware division `a/b` also became correctly rounded.
+    - Those are changes toward the CPU, in places the library already
+      treats as device-dependent (§5). Do not rely on them, because NVIDIA
+      documents neither.
+    - Cost: on NVIDIA, hardware division became 2.75× slower. The software
+      divisions that use it as an estimate became 17–26% slower, and softPow
+      14% slower. fBm became 9–20% faster. Everything else, and everything
+      on AMD, stayed within ±3% (REPORT R7.5).
+  - Confirmed on the RX 9070 XT (RDNA4, 26.11.2, LLPC): the same value
+    failed, and every float-controls mode fixed it.
 - Do **not** compile through slangc's GLSL back end
   (`-emit-spirv-via-glsl`). Even with `-fp-mode precise` its SPIR-V carries
   no NoContraction at all: 0 decorations, against 661 in the direct build
@@ -170,14 +209,11 @@ expressions in the same order with binary32 floats.
 | `softPowRational` | the round-2 version: 2^(y·log2\|x\|) in single floats | ≤9 / 42 / 84 ulp on the same three ranges; error grows with \|y·log2 x\| | identical for 2^32 pairs |
 
 "Identical for all 2^32 inputs" was measured on the two GPUs of this
-machine. On AMD's LLPC compiler (RDNA3.5 and RDNA4, round 7) the probe
-finds one softmath entry of 64 that differs. One fused add in the softSin
-polynomial, `s = r + (r*z)*P`, reproduces exactly that entry on the CPU.
-Self-test v2 carries the fix candidate: a compare-and-select after each
-product, which keeps the IEEE result. The library is not changed until a
-device confirms it ([measured] so far only on AMD's other compiler, where
-the select stops fusion even without NoContraction; NVIDIA fuses through
-it).
+machine. On AMD's LLPC compiler the probe found one softExp2 value wrong
+until the module declared RoundingModeRTE (§2): `int(floor(x + 0.5))` was
+evaluated without rounding `x + 0.5`. The same `int(floor(... + 0.5))` is in
+softExp and in the 2^x step of softPow. The declaration covers them all, so
+the library code is unchanged.
 
 **Tiers.** Every function in this library is deterministic: given the
 input bits, every device that passes the self-test returns the same output
@@ -343,7 +379,8 @@ subnormal operands and results "may be flushed to zero", per operation.
 [measured]
 - NVIDIA 610.74 reports `shaderDenormPreserveFloat32 = false` and flushes
   subnormal results and operands of add/sub/mul. Its `floor` keeps subnormal
-  inputs.
+  inputs. Once the module declares RoundingModeRTE (§2; now the default) it
+  kept subnormals in every test, but this is not a documented guarantee.
 - AMD 26.11.2 supports DenormPreserve. Without it, it flushes, including the
   input of `floor` (`floor(-1e-40)` returns -0 instead of -1). With
   `-denorm-mode-fp32 preserve` it matched the CPU on every test, and its
@@ -647,20 +684,22 @@ Rules can be broken by a driver update. Ship a self-test:
   devices was [reported] in VMAFx #3302.
 - Keep a CPU-vs-GPU comparison test for every shader whose output affects
   shared state (world data, simulation). Purely visual shaders are exempt.
-- Devices the self-test rejects so far [measured, external testers,
-  `results/2026-11-30-round7-external.md`]. They get the CPU path:
-  - AMD with the LLPC compiler ("(LLPC)" in the driver info): Radeon 880M
-    (RDNA3.5, 25.12.1) and RX 9070 XT (RDNA4, 26.10.1). They differ in one
-    softmath entry of 64. The CPU experiments point at one fused add in
-    softSin (§4); v2 of the self-test checks that and a fix. The same
-    RX 9070 XT through Dozen (Vulkan on D3D12) passes. AMD with the
-    proprietary shader compiler (RDNA2, 26.11.2) passes.
-  - Intel UHD Graphics on Tiger Lake (0x9A60, driver 0.404.1660, Vulkan
-    1.3.205). It differs in 3 fBm entries of 64, and the cause is not yet
-    known.
-  - Passing so far: NVIDIA Ampere (desktop and laptop, 576.88 and 610.74)
-    and Blackwell (610.88). The 1024² depression pipeline was bit-identical
-    on every device that could run it, the two LLPC devices included.
+- External devices so far [measured, external testers,
+  `results/2026-11-30-round7-external.md`]:
+  - AMD with the LLPC compiler ("(LLPC)" in the driver info): the Radeon
+    880M (RDNA3.5, 25.12.1) and the RX 9070 XT (RDNA4, 26.10.1) failed one
+    softmath entry of 64 with modules that declared no float controls. On
+    the 880M, the modules with RoundingModeRTE (now the default, §2) give
+    0 differences. The RX 9070 XT run with RTE is pending. The same
+    RX 9070 XT through Dozen (Vulkan on D3D12), and AMD with the proprietary
+    shader compiler (RDNA2, 26.11.2), pass.
+  - Rejected: Intel UHD Graphics on Tiger Lake (0x9A60, driver 0.404.1660,
+    Vulkan 1.3.205). It differs in 3 fBm entries of 64, and the cause is
+    not yet known. These devices get the CPU path.
+  - Passing: NVIDIA Ampere (desktop and laptop, 576.88 and 610.74) and
+    Blackwell (610.88). The 1024² depression pipeline was bit-identical on
+    every device that could run it, the two LLPC devices included.
+  - A device without `shaderRoundingModeRTEFloat32` is rejected outright.
 - A pass is per driver, not per GPU model. Run the probe again after a
   driver update.
 - `tools/SelfTest` prints this verdict for every Vulkan device of a machine

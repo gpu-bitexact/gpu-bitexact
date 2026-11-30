@@ -10,6 +10,9 @@
 #   audit       : precise + -DBX_AUDIT (the hardware estimates stay out of line,
 #                 so the SPIR-V audit can exempt exactly them; not for timing)
 #
+# Every variant except default and fast is then patched to declare
+# RoundingModeRTE 32 on every entry point (scripts/Add-SpirvRte.ps1, RULES.md §2).
+#
 # selftest is always compiled with -DBX_AUDIT: its kernel runs once, and the
 # device self-test refuses a module that does not pass the audit.
 #
@@ -38,6 +41,7 @@ $variants = [ordered]@{
 }
 
 & $Slangc -v
+. (Join-Path $PSScriptRoot 'Add-SpirvRte.ps1')
 foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins', 'transfer')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
@@ -50,6 +54,9 @@ foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basin
         }
         & $Slangc @args
         if ($LASTEXITCODE -ne 0) { throw "slangc failed for $src / $name" }
+        # Every variant with NoContraction also declares RoundingModeRTE (RULES.md §2);
+        # default and fast stay as slangc writes them (measurement controls).
+        if ($name -ne 'default' -and $name -ne 'fast') { Add-SpirvRte -Path $spv }
         Write-Host "built $spv"
     }
 }
@@ -64,6 +71,7 @@ foreach ($f in Get-ChildItem (Join-Path $root 'shaders/audit/*.slang')) {
         $spv = Join-Path $auditOut "$($f.BaseName).$mode.spv"
         & $Slangc $f.FullName -I (Join-Path $root 'slang') -target spirv -fvk-use-entrypoint-name -fp-mode $mode -o $spv
         if ($LASTEXITCODE -ne 0) { throw "slangc failed for $($f.Name)" }
+        if ($mode -eq 'precise') { Add-SpirvRte -Path $spv }
     }
 }
 Write-Host "built audit fixtures in $auditOut"

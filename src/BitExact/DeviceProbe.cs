@@ -90,12 +90,16 @@ public static class DeviceProbe
         var lanes = new int[4];
         if (!CpuReferenceOk(out ulong cpuDigest))
             return new(false, $"CPU reference digest 0x{cpuDigest:X16} != pinned 0x{ExpectedDigest:X16}", lanes, 0);
+        // The modules declare RoundingModeRTE 32 (RULES.md §2); a device that
+        // cannot honour it may not run them.
+        if (!device.Info.RoundingRteF32)
+            return new(false, "shaderRoundingModeRTEFloat32 not supported", lanes, 0);
         if (lint)
         {
             // Whitelist audit of everything the probe entry point can reach
-            // (SpirvAudit): NoContraction, no unlisted float instructions, no
-            // relaxed-precision or fast-math flags, hardware estimates only in
-            // the two exempted library helpers.
+            // (SpirvAudit): NoContraction, RoundingModeRTE, no unlisted float
+            // instructions, no relaxed-precision or fast-math flags, hardware
+            // estimates only in the two exempted library helpers.
             var audit = SpirvAudit.Run(spirv, entryPoints: ["probe"]);
             if (!audit.Ok)
                 return new(false, "SPIR-V audit: " + audit.Summary, lanes, 0);

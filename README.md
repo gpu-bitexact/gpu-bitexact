@@ -15,7 +15,7 @@ subset as a small Slang library with a CPU reference and a start-up
 self-test, and it measures where the limits are.
 
 > [!IMPORTANT]
-> **Scope: Vulkan SPIR-V compiled with NoContraction** (`slangc -fp-mode precise`).
+> **Scope: Vulkan SPIR-V compiled with NoContraction** (`slangc -fp-mode precise`) **and RoundingModeRTE declared** (`scripts/Add-SpirvRte.ps1`).
 > Nothing here applies to WebGPU/WGSL: WGSL source has no per-operation
 > control over contraction, and the browser translates the shader again for
 > its own back end. GLSL, HLSL/D3D and Metal used directly were not measured
@@ -129,8 +129,13 @@ The exit code is 0 if at least one hardware device passed. Options:
    pure Slang with no bindings or host code (except the ready-to-compile
    kernel file `bx_basins_kernels.slang`); [slang/README.md](slang/README.md) lists the
    modules and the optional defines.
-2. **Compile with `slangc -fp-mode precise`.** This puts NoContraction on
-   every float operation, including those in imported modules.
+2. **Compile with `slangc -fp-mode precise`, then declare RoundingModeRTE.**
+   `-fp-mode precise` puts NoContraction on every float operation, including
+   those in imported modules. The execution mode RoundingModeRTE 32 must be
+   on every entry point. slangc has no option for it, so patch the output
+   with `scripts/Add-SpirvRte.ps1 my.spv` or, at run time, with
+   `SpirvPatch.AddRoundingModeRte(spirv)`. Without it, AMD's LLPC compiler
+   miscompiled `int(floor(x + 0.5))` (RULES.md §2).
 3. **Check the device at start-up** with the same source and flags you ship:
    ```csharp
    var probe = DeviceProbe.Run(device, auditSpirv); // src/BitExact/DeviceProbe.cs
