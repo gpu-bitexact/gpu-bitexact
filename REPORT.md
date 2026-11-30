@@ -389,7 +389,10 @@ the process (`--only-icd` sets `VK_DRIVER_FILES`). The MinGW build of
 `vulkan_lvp.dll` also needs `libz-1.dll` and `libzstd.dll`, which the archive
 does not contain; copies of zlib (`zlib1.dll`, renamed) and zstd that were
 already on the machine (MSYS2 UCRT64) were placed next to it, no further
-download.
+download: `libz-1.dll` 100,279 bytes, SHA256
+`1dc85208162ee57fe97e892bb5160fe9588903992995f90adc3a3a358dac6fc6`;
+`libzstd.dll` 1,196,420 bytes, SHA256
+`a25427164f8775046eb8ce488d7d08842c3b33224c5817d4c0c3628b5b588129`.
 
 Results (precise variant, API 1.3 and 1.4):
 
