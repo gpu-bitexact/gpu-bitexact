@@ -839,6 +839,20 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
     That fits 1.5 GB, not 1 GB.
   - With sediment rounds, 180 B per cell with one buffer per use; compact
     84 B, 1344 MiB at 4096². [measured, round 9]
+- **A hang resets the whole GPU.** On Windows a dispatch that runs past
+  about 2 s triggers a TDR. Every process on that GPU loses its device, and
+  desktop applications that render with it can crash. Test tools should
+  bound each dispatch (split long work, as above). Do not dispatch a module
+  that is known or suspected to hang without the agreement of whoever owns
+  the machine. Raising `TdrDelay` is a system setting and does not help
+  against a real hang. [measured] One application kernel built with these
+  rules hangs on the RTX 3080 Ti (driver 610.74). It is bit-identical on the
+  AMD iGPU and lavapipe. It has 44 `DontInline` functions and 183 real calls.
+  A watchdog on every loop back edge did not stop the hang, so the hang is
+  not a runaway structured loop. Cause and workaround are open
+  (`results/2026-11-30-round10-nvidia-hang.md`). Until then, keep the call
+  graph of one dispatch small; a split of that kernel into several
+  kernels is being tested.
 
 ## Sources
 

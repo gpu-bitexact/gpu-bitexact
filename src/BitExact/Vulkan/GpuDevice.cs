@@ -755,9 +755,11 @@ public sealed unsafe partial class GpuDevice : IDisposable
     /// push constants from offset 0. Waits at most <paramref name="timeoutMs"/>
     /// for the fence. Returns the GPU time in microseconds (NaN without
     /// timestamps) or throws with the VkResult (a lost device is
-    /// VK_ERROR_DEVICE_LOST, -4; a timeout is VK_TIMEOUT, 2).
+    /// VK_ERROR_DEVICE_LOST, -4; a timeout is VK_TIMEOUT, 2). With
+    /// <paramref name="whileWaiting"/>, the fence is polled every 5 ms and the
+    /// callback runs between polls (and once after the wait).
     /// </summary>
-    public double DispatchInspection(ulong pipeline, IReadOnlyDictionary<(uint Set, uint Binding), GpuBuffer> buffers, ReadOnlySpan<byte> push, uint groupsX, uint groupsY = 1, uint groupsZ = 1, uint timeoutMs = 20000)
+    public double DispatchInspection(ulong pipeline, IReadOnlyDictionary<(uint Set, uint Binding), GpuBuffer> buffers, ReadOnlySpan<byte> push, uint groupsX, uint groupsY = 1, uint groupsZ = 1, uint timeoutMs = 20000, Action? whileWaiting = null)
     {
         var (layout, setLayouts, bindings) = _inspectLayout[pipeline];
         if (bindings.Any(b => b.Type != DESCRIPTOR_TYPE_STORAGE_BUFFER || b.Count > 1))
@@ -812,7 +814,15 @@ public sealed unsafe partial class GpuDevice : IDisposable
             var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
             Check(vkQueueSubmit(_queue, 1, &submit, fence), "vkQueueSubmit");
             Submits++;
-            int r = vkWaitForFences(_device, 1, &fence, 1, timeoutMs * 1_000_000UL);
+            int r;
+            if (whileWaiting is null) r = vkWaitForFences(_device, 1, &fence, 1, timeoutMs * 1_000_000UL);
+            else
+            {
+                // Poll every 5 ms so the caller can watch host-visible memory during the dispatch.
+                var t = System.Diagnostics.Stopwatch.StartNew();
+                while ((r = vkWaitForFences(_device, 1, &fence, 1, 5_000_000UL)) == 2 && t.ElapsedMilliseconds < timeoutMs) whileWaiting();
+                whileWaiting();
+            }
             if (r != 0) throw new InvalidOperationException($"vkWaitForFences returned {r}");
             if (!ts) return double.NaN;
             var stamps = new ulong[2];

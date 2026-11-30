@@ -12,7 +12,8 @@ namespace BitExactCheck;
 /// Options: <c>--spv file</c>, <c>--entry main</c>, <c>--push file</c>,
 /// <c>--bind 0=file,1=file,2=size:580</c> (a binding without a file is zero-filled),
 /// <c>--groups x[,y,z]</c>, <c>--expect binding:offset:file</c> (word compare),
-/// <c>--dump binding:file</c> (write the buffer after the dispatch, repeatable with ';'),
+/// <c>--dump binding:file</c> (write the buffer after the dispatch, also after a failure; repeatable with ';'),
+/// <c>--watch binding:word</c> (print the word whenever it changes during the dispatch),
 /// <c>--timeout-ms</c>, <c>--expect-device name-substring</c>.
 /// </remarks>
 public static class SpvRun
@@ -50,7 +51,23 @@ public static class SpvRun
             sw.Restart();
             string status;
             double us = double.NaN;
-            try { us = dev.DispatchInspection(pipe, buffers, push, g[0], g.Length > 1 ? g[1] : 1, g.Length > 2 ? g[2] : 1, timeout); status = "ok"; }
+            // --watch b:w: print word w of binding b whenever it changes during the dispatch
+            // (host-visible memory; shows whether the GPU's writes reach the host before the fence).
+            Action? watch = null;
+            if (opts.TryGetValue("watch", out var ws))
+            {
+                var wp = ws.Split(':');
+                var wb = buffers[(0, uint.Parse(wp[0]))];
+                int wi = int.Parse(wp[1]);
+                uint last = uint.MaxValue;
+                var wsw = Stopwatch.StartNew();
+                watch = () =>
+                {
+                    uint v = System.Threading.Volatile.Read(ref wb.AsSpan<uint>()[wi]);
+                    if (v != last) { log($"    {wsw.Elapsed.TotalMilliseconds,9:F1} ms: word {wi} = {v}"); last = v; }
+                };
+            }
+            try { us = dev.DispatchInspection(pipe, buffers, push, g[0], g.Length > 1 ? g[1] : 1, g.Length > 2 ? g[2] : 1, timeout, watch); status = "ok"; }
             catch (Exception ex) { status = ex.Message; }
             double wallMs = sw.Elapsed.TotalMilliseconds;
             log($"  dispatch: {status}, GPU {us:F1} µs, wall {wallMs:F1} ms");
@@ -62,7 +79,9 @@ public static class SpvRun
                 var got = buffers[(0, uint.Parse(p[0]))].AsSpan<byte>().Slice(int.Parse(p[1]), want.Length).ToArray();
                 verdict = got.AsSpan().SequenceEqual(want) ? ", bit-identical" : $", DIFFERENT (first word got 0x{BitConverter.ToUInt32(got, 0):X8}, want 0x{BitConverter.ToUInt32(want, 0):X8})";
             }
-            if (status == "ok" && opts.TryGetValue("dump", out var dumps))
+            // Dumped also after a failure: host-visible system memory the GPU wrote before
+            // a lost device or a timeout is still mapped and readable.
+            if (opts.TryGetValue("dump", out var dumps))
                 foreach (var d in dumps.Split(';', StringSplitOptions.RemoveEmptyEntries))
                 {
                     var p = d.Split(':', 2);

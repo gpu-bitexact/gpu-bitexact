@@ -25,6 +25,11 @@ commit.
   any SPIR-V compute module with its own storage-buffer bindings and push
   constants, with a fence timeout, for repro packages that do not follow the
   harness layout. `--expect-device` refuses any other device.
+  `--watch b:w` prints a word of host-visible memory while the dispatch
+  runs, and `--dump` also writes the buffers after a lost device.
+- Round 10: an application kernel that hangs on NVIDIA 610.74 (TDR), with
+  what a loop watchdog and the driver statistics showed; open
+  (`results/2026-11-30-round10-nvidia-hang.md`, RULES §13).
 
 ## 0.9.0 (2026-11-30)
 
