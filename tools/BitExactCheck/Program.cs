@@ -14,6 +14,7 @@ using BitExactCheck;
 //   all         everything above except exhaustive
 //
 // Options: --api 1.3,1.4   --device <index>   --out <file.md>   --validation
+//          --add-icd <json> / --only-icd <json>  (extra Vulkan driver, this process only)
 //          --shaders <dir>  --repeats <n>  --cpu-exhaustive
 
 var opts = ParseArgs(args);
@@ -24,6 +25,14 @@ uint[] apis = opts.GetValueOrDefault("api", "1.3,1.4").Split(',')
     .Select(s => s.Trim().Split('.')).Select(p => Vk.MakeVersion(uint.Parse(p[0]), uint.Parse(p[1]))).ToArray();
 int? onlyDevice = opts.TryGetValue("device", out var ds) ? int.Parse(ds) : null;
 int repeats = int.Parse(opts.GetValueOrDefault("repeats", "50"));
+
+// Extra Vulkan drivers for this process only (e.g. a software implementation
+// unpacked somewhere, never installed): --add-icd adds to the system drivers,
+// --only-icd replaces them. Nothing outside this process is changed.
+if (opts.TryGetValue("add-icd", out var addIcd))
+    Environment.SetEnvironmentVariable("VK_ADD_DRIVER_FILES", Path.GetFullPath(addIcd));
+if (opts.TryGetValue("only-icd", out var onlyIcd))
+    Environment.SetEnvironmentVariable("VK_DRIVER_FILES", Path.GetFullPath(onlyIcd));
 
 // Implicit layers (overlays, capture tools) are not part of what is measured.
 if (!opts.ContainsKey("keep-implicit-layers"))
@@ -48,7 +57,9 @@ switch (cmd)
     case "probe": Probe(); break;
     case "exhaustive": Exhaustive(); break;
     case "fma": Console.WriteLine(CpuChecks.FmaCheck()); break;
-    case "all": Info(); Cpu(); Probe(); Compare(); Bench(); break;
+    case "slangcpu": SlangCpu(); break;
+    case "prims": Prims(); break;
+    case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;
 }
 
@@ -62,6 +73,43 @@ return 0;
 
 IEnumerable<int> DeviceIndices(VkContext ctx) =>
     onlyDevice is int d ? [d] : Enumerable.Range(0, ctx.Devices.Count);
+
+void Prims()
+{
+    Out("## Deterministic parallel primitives and flow accumulation (precise variant)");
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i);
+            Console.WriteLine($"prims: API {Vk.VersionString(api)}, {dev.Info.Short}");
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out("| workload | GPU vs CPU | GPU time | notes |");
+            Out("|---|---|---|---|");
+            Out(Primitives.Report(dev, Console.WriteLine));
+        }
+    }
+}
+
+void SlangCpu()
+{
+    var dlls = opts.GetValueOrDefault("dll", string.Join(",", Directory.GetFiles(Shaders.Dir, "bx_cpu.*.dll").OrderBy(x => x)))
+        .Split(',', StringSplitOptions.RemoveEmptyEntries);
+    Out("## Slang-generated CPU reference vs hand-written C#");
+    Out();
+    foreach (var d in dlls) Out($"- `{Path.GetFileName(d)}`");
+    Out();
+    Out(SlangCpuCheck.Compare(dlls));
+    Out(SlangCpuCheck.Speed(dlls));
+    if (opts.ContainsKey("cpu-exhaustive"))
+    {
+        foreach (var d in dlls) Out("- " + SlangCpuCheck.Exhaustive(d));
+        Out();
+    }
+}
 
 void Info()
 {
@@ -102,6 +150,10 @@ void Cpu()
     Out("Accuracy against a double-precision reference (2^20 uniform samples per row):");
     Out();
     Out(CpuChecks.Accuracy());
+    Out("Software exp/log/atan2/pow (Slang CPU build) against a double-precision reference:");
+    Out();
+    Out(CpuChecks.AccuracySlang());
+    Out(CpuChecks.FixedVsFloat());
     if (!DeviceProbe.CpuReferenceOk(out var dg))
         Out($"WARNING: probe CPU digest 0x{dg:X16} does not match the pinned value 0x{DeviceProbe.ExpectedDigest:X16}");
     else
@@ -136,6 +188,7 @@ void Compare()
 {
     var tests = Suite.All();
     var rows = new List<LaneResult>();
+    var software = new HashSet<string>();
     var combos = new List<string>();
     foreach (uint api in apis)
     {
@@ -143,6 +196,7 @@ void Compare()
         foreach (int i in DeviceIndices(ctx))
         {
             using var dev = ctx.Open(i);
+            if (dev.Info.DeviceType == "cpu") software.Add(dev.Info.Name);
             foreach (var v in Shaders.Variants)
             {
                 if (!Shaders.Supported(dev.Info, v)) { Console.WriteLine($"skip {v} on {dev.Info.Name}: no DenormPreserve f32"); continue; }
@@ -188,13 +242,23 @@ void Compare()
     Out();
     Out("Lanes where the devices do not all produce identical bits (precise-dp is compared only where supported):");
     Out();
-    foreach (var c in combos)
+    foreach (bool withSoftware in software.Count > 0 ? new[] { false, true } : new[] { false })
     {
-        var diff = rows.Where(r => $"{r.Variant}@{r.Api}" == c).GroupBy(r => (r.Test, r.Lane))
-            .Where(g => g.Count() > 1 && g.Select(r => r.Digest).Distinct().Count() > 1)
-            .Select(g => $"{g.Key.Test}[{g.Key.Lane}]").ToList();
-        int devs = rows.Where(r => $"{r.Variant}@{r.Api}" == c).Select(r => r.Device).Distinct().Count();
-        Out($"- {c} ({devs} devices): " + (devs < 2 ? "single device" : diff.Count == 0 ? "none" : string.Join(", ", diff)));
+        if (withSoftware)
+            Out($"Including the software implementation ({string.Join(", ", software)}; it does not fuse multiply-add, so agreement with it is a third reference, not cross-vendor evidence):");
+        else
+            Out("Hardware GPUs only:");
+        Out();
+        foreach (var c in combos)
+        {
+            var sel = rows.Where(r => $"{r.Variant}@{r.Api}" == c && (withSoftware || !software.Contains(r.Device))).ToList();
+            var diff = sel.GroupBy(r => (r.Test, r.Lane))
+                .Where(g => g.Count() > 1 && g.Select(r => r.Digest).Distinct().Count() > 1)
+                .Select(g => $"{g.Key.Test}[{g.Key.Lane}]").ToList();
+            int devs = sel.Select(r => r.Device).Distinct().Count();
+            Out($"- {c} ({devs} devices): " + (devs < 2 ? "single device" : diff.Count == 0 ? "none" : string.Join(", ", diff)));
+        }
+        Out();
     }
     Out();
 
@@ -214,6 +278,7 @@ void Compare()
 void Bench()
 {
     int rounds = int.Parse(opts.GetValueOrDefault("rounds", "7"));
+    if (opts.TryGetValue("kernels", out var kf)) Runner.BenchFilter = kf.Split(',');
     int reps = int.Parse(opts.GetValueOrDefault("repeats", "15"));
     var res = new List<BenchResult>();
     foreach (uint api in apis)
@@ -223,7 +288,7 @@ void Bench()
         {
             using var dev = ctx.Open(i);
             // Size the grid so a dispatch is long enough to time reliably.
-            uint elements = dev.Info.DeviceType == "discrete" ? 1u << 22 : 1u << 20;
+            uint elements = dev.Info.DeviceType switch { "discrete" => 1u << 22, "cpu" => 1u << 16, _ => 1u << 20 };
             var modules = Shaders.Variants.Where(v => Shaders.Supported(dev.Info, v))
                 .Select(v => (v, dev.LoadModule(Shaders.Load(v)))).ToList();
             Console.WriteLine($"bench: API {Vk.VersionString(api)}, {dev.Info.Short}, {elements} threads");
@@ -251,12 +316,15 @@ void Bench()
         Out();
         Out("| operation | hardware µs | software µs | software / hardware (precise) | amortized ns per software op |");
         Out("|---|---|---|---|---|");
-        foreach (var op in new[] { "div", "sqrt", "sin", "exp2" })
+        foreach (var (op, swk) in new[] { ("div", "b_div_soft"), ("div", "b_div_fast"), ("sqrt", "b_sqrt_soft"), ("sqrt", "b_sqrt_fast"),
+                                          ("sin", "b_sin_soft"), ("exp2", "b_exp2_soft"), ("exp", "b_exp_soft"), ("log", "b_log_soft"),
+                                          ("atan2", "b_atan2_soft"), ("pow", "b_pow_soft") })
         {
-            var hw = g.First(r => r.Kernel == $"b_{op}_hw" && r.Variant == "precise");
-            var sw = g.First(r => r.Kernel == $"b_{op}_soft" && r.Variant == "precise");
+            var hw = g.FirstOrDefault(r => r.Kernel == $"b_{op}_hw" && r.Variant == "precise");
+            var sw = g.FirstOrDefault(r => r.Kernel == swk && r.Variant == "precise");
+            if (hw is null || sw is null) continue;
             double perOp = sw.MedianUs * 1000.0 / ((double)sw.Elements * sw.Iters);
-            Out($"| {op} | {hw.MedianUs:F1} | {sw.MedianUs:F1} | {sw.MedianUs / hw.MedianUs:F2} | {perOp:F4} |");
+            Out($"| {swk[2..]} | {hw.MedianUs:F1} | {sw.MedianUs:F1} | {sw.MedianUs / hw.MedianUs:F2} | {perOp:F4} |");
         }
         Out();
     }
@@ -264,7 +332,8 @@ void Bench()
 
 void Exhaustive()
 {
-    Out("## Exhaustive unary check (all 2^32 inputs, precise variant)");
+    var sets = opts.GetValueOrDefault("set", "unary,fast,transc").Split(',');
+    Out("## Exhaustive checks (all 2^32 inputs, precise variant)");
     Out();
     using var ctx = new VkContext(apis[^1], validation);
     foreach (int i in DeviceIndices(ctx))
@@ -272,7 +341,12 @@ void Exhaustive()
         using var dev = ctx.Open(i);
         Console.WriteLine($"exhaustive: {dev.Info.Short}");
         ulong module = dev.LoadModule(Shaders.Load("precise"));
-        Out($"- {dev.Info.Name} (API {Vk.VersionString(apis[^1])}): " + Runner.Exhaustive(dev, module, Console.WriteLine));
+        if (sets.Contains("unary"))
+            Out($"- {dev.Info.Name} (API {Vk.VersionString(apis[^1])}): " + Runner.Exhaustive(dev, module, Console.WriteLine));
+        if (sets.Contains("fast"))
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_fast", ["softDivFast(x, pcg(x))", "softDivFast(pcg(x'), x)", "softSqrtFast(x)"], ExhaustiveRun.FastRef, Console.WriteLine));
+        if (sets.Contains("transc"))
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_transc", ["softExp(x)", "softLog(x)", "softAtan2(x, h)", "softPow(x, h)"], null, Console.WriteLine));
     }
     Out();
 }

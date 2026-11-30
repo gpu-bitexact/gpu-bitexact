@@ -24,7 +24,7 @@ public static class DeviceProbe
     public const int Count = 64;
 
     /// <summary>FNV-1a 64 of the expected outputs (all 64 x 4 words).</summary>
-    public const ulong ExpectedDigest = 0x90584F34E516E83EUL;
+    public const ulong ExpectedDigest = 0x9B78E390FE58B358UL;
 
     public static U4[] Inputs()
     {

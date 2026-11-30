@@ -10,7 +10,11 @@ another public project reported it and we have not reproduced it.
 
 Devices measured so far: NVIDIA GeForce RTX 3080 Ti (driver 610.74) and AMD
 Radeon integrated graphics of a Ryzen 7 7800X3D (driver 26.11.2), Vulkan API
-1.3 and 1.4, slangc 2026.17.
+1.3 and 1.4, slangc 2026.17. Since round 2 also Mesa lavapipe 26.3.1 (CPU,
+LLVM 23.1.5) as a third reference. It does not fuse a*b+c even without
+NoContraction (it does rewrite some other float expressions there: value
+noise drifts in `default`). It is a CPU implementation, not a third GPU
+vendor, so agreeing with it is not cross-vendor evidence.
 
 ## 1. Which operations are exact
 
@@ -109,6 +113,12 @@ expressions in the same order with binary32 floats.
 | `softSqrtBits` | 32-bit integer bit-by-bit square root (the classic fdlibm `e_sqrtf` scheme) | correctly rounded: matches `sqrtss` on **all 2^32 inputs** | identical on both GPUs for **all 2^32 inputs** |
 | `softSin`, `softCos` | Cody–Waite reduction by π/2 (3-part constant) + Cephes minimax polynomials, float add/sub/mul/floor only | ≤1 ulp on [-π, π]; absolute error ~1e-13 up to \|x\| = 8192 (up to 42 ulp next to zeros of sin); inaccurate beyond ~2^13, still deterministic | identical for **all 2^32 inputs** (precise variant) |
 | `softExp2` | split x = n + f, degree-7 Taylor polynomial for 2^f, exponent added as an integer; results below 2^-126 flushed to +0 by design | ≤1 ulp on [-126, 128) | identical for **all 2^32 inputs** (precise variant) |
+| `softDivFastBits` | significands as floats in [1, 2) / [1, 4); hardware `/` gives an estimate whose bits are the candidate; exact remainder `num·2^23 − q·mb` in wrapping 32-bit arithmetic; one one-ulp correction; anything else (specials, subnormal operand or result, estimate still off) falls back to `softDivBits` | identical to `softDivBits`, i.e. correctly rounded | identical for **all 2^32 dividends** and **all 2^32 divisors** (the other operand hashed) on both GPUs |
+| `softSqrtFastBits` | same scheme with `sqrt` on a radicand in [1, 4) and the exact test −s < N − s² ≤ s | identical to `softSqrtBits` | identical for **all 2^32 inputs** on both GPUs |
+| `softExp` | fdlibm-style x = n·ln2 + r with two-part ln 2, Taylor degree 7, 2^n on the exponent bits; below 2^-126 → +0 | ≤1 ulp on [-87, 88] | identical for **all 2^32 inputs** |
+| `softLog`, `softLog2` | integer split into 2^k·(1+f), fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp over all normal inputs (log) | identical for **all 2^32 inputs** (log) |
+| `softAtan`, `softAtan2` | Cephes `atanf` reduction (uses `softDivFast`) and polynomial; C99 special cases for zeros and infinities; signs set on the bits | ≤3 ulp (atan2, exponents ±20) | identical for 2^32 pairs (every bit pattern as y, x hashed) |
+| `softPow` | 2^(y·log2\|x\|) with C99 special cases (negative x with integer y, zeros, infinities) | ≤9 ulp for x ∈ [0.5, 2], y ∈ [-8, 8]; ≤42 ulp for x ∈ [1e-3, 1e3], y ∈ [-4, 4]; error grows with \|y·log2 x\| | identical for 2^32 pairs |
 
 **Why integers for div and sqrt.** A correct rounding decision needs the exact
 remainder. Computing it in floats needs a guaranteed single-rounding FMA, which
@@ -116,8 +126,30 @@ Vulkan does not promise (§1), and an "approximate, then correct" scheme would
 still start from a vendor-specific approximation whose error bound we would
 have to trust. Integer arithmetic is exact everywhere, so the result is
 independent of the device, of NoContraction, of denormal mode: `softDivBits`
-and `softSqrtBits` matched even in the `default` variant. The price is speed
-(below); a faster hybrid is future work.
+and `softSqrtBits` matched even in the `default` variant. The price is speed.
+
+**The fast hybrid.** `softDivFast` and `softSqrtFast` do use the hardware, but
+only for an estimate on operands in [1, 2) (or [1, 4)), where every device is
+inside the spec's error bound, and then decide the rounding with an exact
+integer remainder. The output is the correctly rounded value no matter which
+estimate the device produced, so it is bit-exact everywhere. The candidate
+significand is read straight from the estimate's bits, one exact one-ulp
+correction is applied, and anything still off goes to the slow path. An
+estimate up to about 256 ulp off is detected that way; a device worse than
+that would be far outside the spec (2.5 ulp for division). [measured] over all
+2^32 dividends and all 2^32 divisors: the estimate needed the slow path for
+0.07% of divisions on NVIDIA and 0.04% on AMD (sqrt: never). Exact ties need
+no handling: a quotient or square root of 24-bit significands is never exactly
+halfway between two floats. These are the versions to use; the slow integer
+ones remain as the reference and fallback.
+
+The target of round 2 was at most 5× the hardware instruction. Not reached:
+division costs 8× on NVIDIA and 11× on AMD, sqrt 6× / 10×. The remaining
+cost is the fast path itself (unpacking, the remainder, the correction and
+repacking around one hardware instruction), not the fallback: stubbing the
+fallback out changed nothing. Against a hardware division that is
+itself correctly rounded (AMD with DenormPreserve, 2.8× the default
+division), `softDivFast` is about 4×.
 
 **Why floats for sin and exp2.** Once add, sub, mul and floor are exact (§2),
 any function built from them is exact too, so a polynomial is enough. Guards
@@ -126,20 +158,25 @@ returns 1 (exp2); intermediate products stay normal (verified by the
 exhaustive run). These functions **need** `-fp-mode precise`: without it
 both GPUs fuse the polynomials and the results drift by 1–8 ulp.
 
-Cost per call, amortized over 64-step dependent chains [measured]:
+Cost per call relative to the hardware instruction, amortized over 64-step
+dependent chains, precise variant, API 1.4 [measured]:
 
 | | NVIDIA 3080 Ti | AMD iGPU |
 |---|---|---|
-| softDiv vs hardware `/` | ×30–35 | ×40 |
-| softSqrt vs hardware `sqrt` | ×32–39 | ×59 |
-| softSin vs hardware `sin` | ×5.6–5.9 | ×9.4 |
-| softExp2 vs hardware `exp2` | ×5.4–5.7 | ×8.0 |
+| `softDiv` (integer) vs `/` | ×30.2 | ×40.1 |
+| **`softDivFast`** vs `/` | ×7.8 | ×11.3 |
+| `softSqrt` (integer) vs `sqrt` | ×31.6 | ×58.8 |
+| **`softSqrtFast`** vs `sqrt` | ×6.3 | ×9.9 |
+| `softSin` vs `sin` | ×5.8 | ×9.4 |
+| `softExp2` vs `exp2` | ×5.4 | ×8.0 |
+| `softExp` vs `exp` | ×6.2 | ×8.6 |
+| `softLog` vs `log` | ×16.1 | ×25.4 |
+| `softAtan2` vs `atan2` | ×3.7 | ×3.5 |
+| `softPow` vs `pow` | ×21.9 | ×16.7 |
 
-In absolute terms the 3080 Ti still runs roughly 64–74 software divisions per
-nanosecond across the whole GPU (4M threads × 64 chained divisions in
-3.6–4.2 ms). Fine for world generation that divides a few times per sample; not for inner
-loops. Prefer multiplying by an exact constant (`x * 0.25`) or restructuring
-the math so no division is needed.
+Prefer multiplying by an exact constant (`x * 0.25`) or restructuring the math
+so no division is needed; where a division is needed, `softDivFast` is cheap
+enough for world generation.
 
 ## 5. Subnormals (denormals)
 
@@ -159,8 +196,25 @@ So DenormPreserve cannot be the cross-vendor answer: the most popular desktop
 GPU family does not offer it. The rule is: **never let a subnormal reach float
 arithmetic.**
 
-- Noise inputs: keep coordinates either exactly 0 or ≥ 2^-20 in magnitude, or
-  better, use fixed-point coordinates (integer world position / 2^k). [measured]
+- **Fixed-point noise removes the problem by construction.** `gradNoise3Q`,
+  `valueNoise3Q` and `fbm3Q` take an integer cell plus a 16-bit fraction, and
+  pass every float result through `ftz()`, a flush to +0 decided on the bits
+  (`|x| < 2^-126`). A subnormal can then never be an operand of a float op, so
+  it does not matter whether the hardware flushes, preserves, or flushes
+  sometimes: CPU and every GPU compute the same bits. Octaves double the
+  coordinate in integers, so precision does not decay with distance either.
+  [measured] identical on both GPUs for random cells over the whole int range
+  and for fractions next to the lattice (0..8 and 65527..65535); it agrees with
+  the plain float `gradNoise3` (an independent implementation) on 1,048,576 of
+  1,048,576 points where both apply. Cost: see REPORT.md (fBm 1.84× on NVIDIA, 1.38× on AMD the
+  float fBm).
+- `gradNoise3Safe` / `fbm3Safe` are thin float wrappers: they split a float into
+  cell + 16-bit fraction. They are exact on every coordinate set we tried,
+  including |x| < 2^-20 where the plain float noise is not, but they inherit
+  the float input's lost fraction bits far from the origin and truncate the
+  fraction to 2^-16. Prefer passing integer world positions directly.
+- Plain float noise inputs: keep coordinates either exactly 0 or ≥ 2^-20 in
+  magnitude. [measured]
   coordinates on a 2^-16 grid and coordinates with |x| ∈ [2^-20, 2) matched
   65,536/65,536; coordinates with |x| ∈ [2^-70, 2^-20) did not (≈2–3% of
   gradient-noise samples became 0 on both GPUs, where the CPU had a subnormal).
@@ -182,17 +236,33 @@ arithmetic.**
   exact on both GPUs; plain `%` is wrong on NVIDIA for negative divisors.
   (First reported by jondgoodwin/cone for RTX 4060 with periods 3 and 5.)
 
-## 7. Reductions
+## 7. Reductions, scans, sorting
 
 - Sum in a fixed order: a fixed binary tree in shared memory, then a fixed
   order across workgroups, mirrored on the CPU. [measured] 256-element tree
-  sums identical on both GPUs.
+  sums identical on both GPUs. `shaders/primitives.slang` has a multi-level
+  version: tree sum of 1,060,921 floats identical to the CPU mirror on both
+  GPUs (a plain sequential sum of the same data gives different bits: the
+  order is part of the result's definition).
+- Prefix sums: a Hillis–Steele scan per 256-element workgroup (fixed steps,
+  ping-pong in shared memory), block totals scanned recursively with the same
+  kernels, then added. [measured] 1,060,921/1,060,921 elements identical.
+  Integer scans are exact in any order.
+- Sorting: a stable LSD radix sort (8-bit digits). Counting per tile uses
+  integer shared-memory atomics (order-independent), offsets come from an
+  integer scan, and the rank of a key inside its tile is **counted** (how
+  many earlier keys of the tile have the same digit), never taken from the
+  order in which atomics happen to arrive. The output is the unique stable
+  order, so it matches any stable CPU sort. [measured] 1,060,921 pairs
+  identical, with random keys and with many ties.
 - No subgroup arithmetic, no float atomics, no "whichever thread finishes
   first". [measured] `WaveActiveSum` + per-subgroup sums: 65/256 and 50/256
   groups matched a lane-order CPU emulation, and the two GPUs differ (32 vs 64
   lanes).
 - Integer atomics are fine when only the final value matters (integer add is
-  associative).
+  associative). The flow-accumulation example relies on this: drainage areas
+  are integer sums scattered with `InterlockedAdd`, and identical on both GPUs
+  and the CPU for every cell of a 4096² map.
 
 ## 8. Large coordinates
 
@@ -202,7 +272,41 @@ value noise, gradient noise and fBm matched 65,536/65,536 at 1e5, 1e6, 4e6 and
 1.6e7 on both GPUs. To keep quality, split coordinates into an integer cell and
 a small float offset (e.g. per chunk), and do lattice math in integers.
 
-## 9. Trust, but check at run time
+## 9. Single source: the CPU reference from the same Slang
+
+slangc can compile the Slang library to C++ and to a shared library
+(`-target sharedlib`, or `-dump-intermediates` to keep the C++). `shaders/cpu/
+bx_cpu.slang` exports the same kernel bodies the GPU runs
+(`shaders/lib/bx_kernels.slang`) through one C function; .NET calls it with
+`NativeLibrary` and an unmanaged function pointer (`tools/BitExactCheck/
+SlangCpu.cs`). Built by `scripts/build-cpu.ps1`. [measured]
+
+- Bit-exact: the slangc → MSVC DLL and a clang `-O2 -ffp-contract=off` build
+  match the hand-written C# on every exact test and on the probe digest; for
+  functions that exist only in Slang (exp, log, atan2, pow) the DLL matches
+  both GPUs on all 2^32 inputs. So one source can serve GPU and CPU.
+- The C++ compiler is now part of the trust chain. A clang build with
+  `-march=native -ffp-contract=fast` emits 116 FMA instructions and fails
+  exactly like the GPU `default` variant (fBm 13% identical, probe digest
+  wrong). Required: clang/gcc `-ffp-contract=off`, MSVC without `/fp:fast` or
+  `/fp:contract`. The MSVC DLL contains 28 FMA instructions, all inside the C
+  runtime's `sinf`/`expf` (so only the hardware-math lanes are affected).
+- Undefined behaviour that SPIR-V and C# do not have: signed overflow and left
+  shifts of negative numbers are UB in C++. Shared code must do wrapping
+  integer math in `uint` (e.g. lattice cell + 1, doubling a fixed-point
+  coordinate). Both cases were found and fixed while writing this.
+- Speed (one thread, 65,536 fBm evaluations, 8 octaves): hand C# 60.0 ms,
+  clang 42.5 ms, slangc/MSVC at `-O2` 157.5 ms. slangc's default MSVC
+  build (no `-O`) was 12× slower than C#; always pass `-O2`.
+- Costs: a native build per platform, and a C++ toolchain at build time. A
+  managed hand port remains useful as an independent second implementation:
+  it agrees everywhere so far, and a slangc bug that hit the GPU and CPU
+  outputs alike would show up only as a disagreement with it.
+
+Recommendation: generate the CPU path from Slang for new code, keep the C#
+mirror for the core noise, and let CI compare GPU, Slang-CPU and C#.
+
+## 10. Trust, but check at run time
 
 Rules can be broken by a driver update. Ship a self-test:
 

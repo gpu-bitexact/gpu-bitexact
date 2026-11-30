@@ -158,7 +158,7 @@ public uint softSqrtBits(uint a)
     // non-zero remainder plus a set rounding bit means "round up".
     if (ix != 0u)
         q += q & 1u;
-    return (q >> 1u) + 0x3F000000u + uint((ue >> 1) << 23);
+    return (q >> 1u) + 0x3F000000u + (uint(ue >> 1) << 23u); // unsigned shift: no C++ UB
 }
 
 public float softDiv(float a, float b)
@@ -169,6 +169,135 @@ public float softDiv(float a, float b)
 public float softSqrt(float a)
 {
     return asfloat(softSqrtBits(asuint(a)));
+}
+
+// ------------------------------------------- fast exact division and sqrt
+// "Hardware approximation + exact integer correction". Both operands are
+// normalized in integer code to significands in [1, 2) (or [1, 4) for sqrt),
+// so the hardware op always works on ordinary normal numbers inside the range
+// where Vulkan bounds its error (2.5 ulp for division, 2 ulp-based for sqrt).
+// The candidate significand is then checked with an exact integer remainder
+// and moved by whole ulps until it is the correctly rounded one. The answer
+// therefore does not depend on the device's approximation, only on its being
+// within CORRECTION_STEPS ulps; anything else (and every special, subnormal
+// operand or subnormal result) takes the slow integer path above. Results are identical to
+// softDivBits / softSqrtBits for every input.
+//
+// Why the remainder fits in 32 bits: the true remainder is bounded by a few
+// times the divisor significand (< 2^27), so computing it with wrapping
+// 32-bit arithmetic gives its exact value.
+
+static const int CORRECTION_STEPS = 1;
+
+// Unpacks a finite non-zero value into a significand in [2^23, 2^24) and an
+// unbiased exponent; normalizes subnormals.
+void unpackNormalized(uint a, out uint m, out int e)
+{
+    int ea = int((a >> 23) & 0xFFu);
+    m = a & MANT_MASK;
+    if (ea == 0)
+    {
+        int s = 23 - int(firstbithigh(m));
+        m <<= uint(s);
+        ea = 1 - s;
+    }
+    else
+        m |= HIDDEN;
+    e = ea - 127;
+}
+
+public uint softDivFastBits(uint a, uint b)
+{
+    uint path;
+    return softDivFastPath(a, b, path);
+}
+
+// path: 0 = fast path, 1 = special/subnormal (slow path by design),
+// 2 = the hardware estimate was more than CORRECTION_STEPS ulps off.
+public uint softDivFastPath(uint a, uint b, out uint path)
+{
+    path = 1u;
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    // One unsigned test per operand: zero/subnormal (0) and inf/NaN (255) go
+    // to the slow path, which handles them exactly.
+    if (ea - 1u >= 254u || eb - 1u >= 254u)
+        return softDivBits(a, b);
+    uint fa = a & MANT_MASK, fb = b & MANT_MASK;
+    bool lo = fa < fb;                                  // quotient significand < 1: use 2 * ma
+    int exp = int(ea) - int(eb) + (lo ? 126 : 127);
+    if (uint(exp - 1) >= 254u)
+        return softDivBits(a, b);                       // subnormal or overflowing result
+    uint num = (fa | HIDDEN) << (lo ? 1u : 0u);
+    uint mb = fb | HIDDEN;
+
+    // Estimate on operands in [1, 4) / [1, 2): always normal, inside the spec range.
+    float q0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa) / asfloat(0x3F800000u | fb);
+    // Candidate significand straight from the bits: for q0 in [1, 2) this is
+    // exactly q0 * 2^23; just outside that range it is off by at most one.
+    uint q = asuint(q0) - 0x3F000000u;
+
+    // r = num * 2^23 - q * mb, exact in wrapping 32-bit arithmetic.
+    int m = int(mb);
+    int r = int((num << 23u) - q * mb);
+    for (int k = 0; k < CORRECTION_STEPS; k++)          // branchless one-ulp steps
+    {
+        int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
+        q += uint(d);
+        r -= d * m;
+    }
+    // |2r| == m (an exact tie) is impossible: a quotient of two 24-bit
+    // significands is never halfway between two 24-bit values.
+    path = 2u;
+    if (2 * r > m || 2 * r < -m)
+        return softDivBits(a, b);                       // estimate was too far off
+    path = 0u;
+    return ((a ^ b) & SIGN_BIT) | ((uint(exp - 1) << 23) + q); // q == 2^24 carries into the exponent
+}
+
+public uint softSqrtFastBits(uint a)
+{
+    uint path;
+    return softSqrtFastPath(a, path);
+}
+
+public uint softSqrtFastPath(uint a, out uint path)
+{
+    path = 1u;
+    uint e = a >> 23;                                   // includes the sign bit
+    if (e - 1u >= 254u)                                 // zero, subnormal, inf, NaN, negative
+        return (a & ABS_MASK) == 0u ? a : softSqrtBits(a);
+    uint f = a & MANT_MASK;
+    bool odd = (e & 1u) == 0u;                          // unbiased exponent e - 127 is odd
+    uint rad = (f | HIDDEN) << (odd ? 1u : 0u);         // radicand significand, [2^23, 2^25)
+    int half = (int(e) - 127 - (odd ? 1 : 0)) >> 1;
+
+    float s0 = sqrt(asfloat((odd ? 0x40000000u : 0x3F800000u) | f)); // sqrt of [1, 4)
+    uint s = asuint(s0) - 0x3F000000u;                  // candidate significand from the bits
+
+    // Correctly rounded s satisfies -s < r <= s with r = rad * 2^23 - s^2
+    // (a square root is never exactly halfway between two floats).
+    int r = int((rad << 23u) - s * s);
+    for (int k = 0; k < CORRECTION_STEPS; k++)
+    {
+        bool up = r > int(s), dn = r <= -int(s);
+        r = up ? r - int(2u * s + 1u) : (dn ? r + int(2u * s - 1u) : r);
+        s = up ? s + 1u : (dn ? s - 1u : s);
+    }
+    path = 2u;
+    if (r > int(s) || r <= -int(s))
+        return softSqrtBits(a);
+    path = 0u;
+    return (uint(half + 126) << 23) + s;
+}
+
+public float softDivFast(float a, float b)
+{
+    return asfloat(softDivFastBits(asuint(a), asuint(b)));
+}
+
+public float softSqrtFast(float a)
+{
+    return asfloat(softSqrtFastBits(asuint(a)));
 }
 
 // ------------------------------------------------------------- sin and cos
@@ -242,4 +371,204 @@ public float softExp2(float x)
     if (ef >= 255)
         return asfloat(EXP_INF);
     return asfloat((pb & MANT_MASK) | (uint(ef) << 23));
+}
+
+// ------------------------------------------------ exp, log, atan2, pow
+// Same approach as sin/exp2: polynomials from float add/sub/mul/floor plus
+// integer bit manipulation. The only division is the correctly rounded
+// softDivFast above, so every result is bit-exact. Subnormal intermediates
+// are kept out by early-outs, and sign changes are done on the bits, never
+// with float negation. Accuracy is measured, not proven (see RULES.md).
+
+uint withSign(uint bits, uint sign) { return (bits & ABS_MASK) | sign; }
+
+// e^x: x = n*ln2 + r with a two-part ln2 (the fdlibm expf split), Taylor
+// degree 7 on |r| <= ln2/2, 2^n applied to the exponent bits. Results below
+// 2^-126 flush to +0 by design, like softExp2.
+public float softExp(float x)
+{
+    uint bx = asuint(x);
+    uint ax = bx & ABS_MASK;
+    if (ax > EXP_INF)
+        return asfloat(QNAN);
+    if (ax < 0x31800000u)
+        return 1.0f;                     // |x| < 2^-28
+    if (x > 89.0f)
+        return asfloat(EXP_INF);
+    if (x < -88.0f)
+        return 0.0f;
+    float n = floor(x * asfloat(0x3FB8AA3Bu) + 0.5f);
+    float r = (x - n * asfloat(0x3F317200u)) - n * asfloat(0x35BFBE8Eu);
+    float p = 1.0f + r * (1.0f + r * (0.5f + r * (asfloat(0x3E2AAAABu) + r * (asfloat(0x3D2AAAABu)
+            + r * (asfloat(0x3C088889u) + r * (asfloat(0x3AB60B61u) + r * asfloat(0x39500D01u)))))));
+    uint pb = asuint(p);
+    int ef = int((pb >> 23) & 0xFFu) + int(n);
+    if (ef <= 0)
+        return 0.0f;
+    if (ef >= 255)
+        return asfloat(EXP_INF);
+    return asfloat((pb & MANT_MASK) | (uint(ef) << 23));
+}
+
+// ln(1+f) for f in [sqrt(1/2)-1, sqrt(2)-1], the fdlibm logf scheme:
+// s = f/(2+f), ln(1+f) = f - (f^2/2 - s(f^2/2 + R(s^2))).
+float log1pReduced(float f, out float hfsq, out float sR)
+{
+    float s = softDivFast(f, 2.0f + f);
+    float z = s * s;
+    float w = z * z;
+    float t1 = w * (asfloat(0x3ECCCE13u) + w * asfloat(0x3E789E26u));
+    float t2 = z * (asfloat(0x3F2AAAAAu) + w * asfloat(0x3E91E9EEu));
+    hfsq = 0.5f * (f * f);
+    sR = s * (hfsq + (t2 + t1));
+    return f - (hfsq - sR);
+}
+
+// Splits a positive finite x into k (integer exponent) and f with
+// x = 2^k * (1 + f), 1 + f in [sqrt(1/2), sqrt(2)). Integer code only, so a
+// subnormal x never reaches a float op.
+void logReduce(uint a, out float k, out float f)
+{
+    uint m;
+    int e;
+    unpackNormalized(a, m, e);
+    float fm = asfloat(0x3F800000u | (m & MANT_MASK)); // [1, 2)
+    if (m >= 0x00B504F3u)
+    {
+        fm = fm * 0.5f;                                 // [sqrt(1/2), 1)
+        e += 1;
+    }
+    k = float(e);
+    f = fm - 1.0f;                                      // exact (Sterbenz)
+}
+
+// Special cases shared by log and log2. Returns true and sets r if handled.
+bool logSpecial(uint a, out float r)
+{
+    r = 0.0f;
+    if ((a & ABS_MASK) > EXP_INF) { r = asfloat(QNAN); return true; }
+    if ((a & ABS_MASK) == 0u) { r = asfloat(0xFF800000u); return true; } // -inf
+    if ((a & SIGN_BIT) != 0u) { r = asfloat(QNAN); return true; }
+    if (a == EXP_INF) { r = asfloat(EXP_INF); return true; }
+    return false;
+}
+
+public float softLog(float x)
+{
+    float r;
+    if (logSpecial(asuint(x), r))
+        return r;
+    float k, f, hfsq, sR;
+    logReduce(asuint(x), k, f);
+    log1pReduced(f, hfsq, sR);
+    // fdlibm combination: k*ln2_hi is exact, small terms are added first.
+    return k * asfloat(0x3F317180u) - ((hfsq - (sR + k * asfloat(0x3717F7D1u))) - f);
+}
+
+public float softLog2(float x)
+{
+    float r;
+    if (logSpecial(asuint(x), r))
+        return r;
+    float k, f, hfsq, sR;
+    logReduce(asuint(x), k, f);
+    float l = log1pReduced(f, hfsq, sR);                // ln(1 + f)
+    return k + l * asfloat(0x3FB8AA3Bu);
+}
+
+// atan(x): Cephes atanf reduction and polynomial.
+public float softAtan(float x)
+{
+    uint bx = asuint(x);
+    uint sign = bx & SIGN_BIT;
+    uint ax = bx & ABS_MASK;
+    if (ax > EXP_INF)
+        return asfloat(QNAN);
+    if (ax < 0x39800000u)
+        return x;                                       // |x| < 2^-12: atan(x) rounds to x
+    if (ax >= 0x4C000000u)
+        return asfloat(withSign(0x3FC90FDBu, sign));    // |x| >= 2^25: pi/2
+    float t = asfloat(ax);
+    float y0 = 0.0f;
+    if (ax > 0x401A827Au)                               // > tan(3pi/8)
+    {
+        y0 = asfloat(0x3FC90FDBu);
+        t = asfloat(softDivFastBits(0xBF800000u, ax));  // -1/t
+    }
+    else if (ax > 0x3ED413CDu)                          // > tan(pi/8)
+    {
+        y0 = asfloat(0x3F490FDBu);
+        t = softDivFast(t - 1.0f, t + 1.0f);
+    }
+    float z = t * t;
+    float p = ((asfloat(0x3DA4F0D1u) * z + asfloat(0xBE0E1B85u)) * z + asfloat(0x3E4C925Fu)) * z + asfloat(0xBEAAAA2Au);
+    float y = y0 + ((p * z) * t + t);
+    return asfloat(withSign(asuint(y), sign));
+}
+
+// atan2(y, x) with the C99 special cases for zeros and infinities.
+public float softAtan2(float y, float x)
+{
+    uint by = asuint(y), bx = asuint(x);
+    uint sy = by & SIGN_BIT;
+    uint ay = by & ABS_MASK, ax = bx & ABS_MASK;
+    bool xneg = (bx & SIGN_BIT) != 0u;
+    const uint PI = 0x40490FDBu, PIO2 = 0x3FC90FDBu, PIO4 = 0x3F490FDBu, PI3O4 = 0x4016CBE4u;
+    if (ay > EXP_INF || ax > EXP_INF)
+        return asfloat(QNAN);
+    if (ay == 0u)
+        return asfloat(xneg ? withSign(PI, sy) : sy);
+    if (ax == 0u)
+        return asfloat(withSign(PIO2, sy));
+    if (ax == EXP_INF && ay == EXP_INF)
+        return asfloat(withSign(xneg ? PI3O4 : PIO4, sy));
+    if (ax == EXP_INF)
+        return asfloat(xneg ? withSign(PI, sy) : sy);
+    if (ay == EXP_INF)
+        return asfloat(withSign(PIO2, sy));
+    float r;
+    if (ay <= ax)
+        r = softAtan(asfloat(softDivFastBits(ay, ax)));            // ratio in (0, 1]
+    else
+        r = asfloat(PIO2) - softAtan(asfloat(softDivFastBits(ax, ay)));
+    if (xneg)
+        r = asfloat(PI) - r;
+    return asfloat(withSign(asuint(r), sy));
+}
+
+// x^y = 2^(y * log2|x|) with C99-style special cases. Deterministic; the
+// relative error grows with |y * log2 x| (see RULES.md).
+public float softPow(float x, float y)
+{
+    uint bx = asuint(x), by = asuint(y);
+    uint ax = bx & ABS_MASK, ay = by & ABS_MASK;
+    if (ay == 0u || bx == 0x3F800000u)
+        return 1.0f;                                    // pow(x, +-0) = pow(1, y) = 1
+    if (ax > EXP_INF || ay > EXP_INF)
+        return asfloat(QNAN);
+    bool xneg = (bx & SIGN_BIT) != 0u;
+    bool yneg = (by & SIGN_BIT) != 0u;
+    if (ay < 0x00800000u)                               // subnormal y: x^y rounds to 1 for x > 0
+        return (xneg && ax != 0u) ? asfloat(QNAN) : 1.0f;
+
+    // Integer-ness and parity of y, decided on the bits.
+    int ey = int(ay >> 23) - 127;
+    bool yInt = ey >= 23 || (ey >= 0 && (ay & (MANT_MASK >> uint(ey))) == 0u);
+    bool yOdd = yInt && ey >= 0 && ey <= 23 && ((((ay & MANT_MASK) | HIDDEN) >> uint(23 - ey)) & 1u) != 0u;
+
+    if (ay == EXP_INF)
+    {
+        if (ax == 0x3F800000u)
+            return 1.0f;                                // pow(-1, +-inf) = 1
+        return ((ax > 0x3F800000u) != yneg) ? asfloat(EXP_INF) : 0.0f;
+    }
+    uint rsign = (xneg && yOdd) ? SIGN_BIT : 0u;
+    if (ax == 0u)
+        return asfloat((yneg ? EXP_INF : 0u) | rsign);
+    if (ax == EXP_INF)
+        return asfloat((yneg ? 0u : EXP_INF) | rsign);
+    if (xneg && !yInt)
+        return asfloat(QNAN);
+    float t = y * softLog2(asfloat(ax));
+    return asfloat(withSign(asuint(softExp2(t)), rsign));
 }

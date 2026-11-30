@@ -57,6 +57,8 @@ public static class Runner
         e = new U4[tc.Count];
         if (tc.Kernel == "t_reduce")
             for (int g = 0; g < tc.Count; g++) e[g] = Kernels.TReduceGroup(inp.AsSpan(g * 256, 256), lanes);
+        else if (tc.Cpu is null)
+            SlangCpuLib.Reference.RunParallel(tc.Kernel, inp, e, Suite.ParamsFor(tc).Iters, Suite.ParamsFor(tc).Seed);
         else
             Parallel.For(0, tc.Count, i => e[i] = tc.Cpu(i, inp));
         ExpectedCache[key] = e;
@@ -111,8 +113,10 @@ public static class Runner
 
     public static readonly (string Kernel, uint Iters)[] BenchKernels =
     [
-        ("b_fbm", 8), ("b_div_hw", 64), ("b_div_soft", 64), ("b_sqrt_hw", 64), ("b_sqrt_soft", 64),
+        ("b_fbm", 8), ("b_fbmq", 8), ("b_div_hw", 64), ("b_div_soft", 64), ("b_sqrt_hw", 64), ("b_sqrt_soft", 64),
         ("b_sin_hw", 64), ("b_sin_soft", 64), ("b_exp2_hw", 64), ("b_exp2_soft", 64),
+        ("b_div_fast", 64), ("b_sqrt_fast", 64), ("b_exp_hw", 64), ("b_exp_soft", 64), ("b_log_hw", 64), ("b_log_soft", 64),
+        ("b_atan2_hw", 64), ("b_atan2_soft", 64), ("b_pow_hw", 64), ("b_pow_soft", 64),
     ];
 
     /// <summary>
@@ -121,6 +125,8 @@ public static class Runner
     /// thermal drift affect them equally; the result is the median over all
     /// rounds of the per-round median.
     /// </summary>
+    public static string[]? BenchFilter;
+
     public static List<BenchResult> Bench(string api, GpuDevice dev, IReadOnlyList<(string Variant, ulong Module)> modules,
         uint elements, int repeats, int rounds)
     {
@@ -133,6 +139,7 @@ public static class Runner
         for (int w = 0; w < 10; w++) dev.Dispatch(warm, null, outBuf, new KernelParams(elements, 8, 7, 0), groups, 20);
         foreach (var (k, iters) in BenchKernels)
         {
+            if (BenchFilter != null && !BenchFilter.Contains(k)) continue;
             var pc = new KernelParams(elements, iters, 7, 0);
             var perVariant = modules.ToDictionary(m => m.Variant, _ => new List<double>());
             var mins = modules.ToDictionary(m => m.Variant, _ => double.MaxValue);

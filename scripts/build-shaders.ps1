@@ -1,5 +1,5 @@
-# Compiles shaders/kernels.slang into one SPIR-V module per floating-point
-# variant. Output goes to shaders/bin/ (git-ignored).
+# Compiles shaders/kernels.slang and shaders/primitives.slang into one SPIR-V
+# module per floating-point variant. Output goes to shaders/bin/ (git-ignored).
 #
 #   default     : slangc -fp-mode default          (no NoContraction; drivers may fuse)
 #   fast        : slangc -fp-mode fast
@@ -29,11 +29,13 @@ $variants = [ordered]@{
 }
 
 & $Slangc -v
-foreach ($name in $variants.Keys) {
-    $spv = Join-Path $out "kernels.$name.spv"
-    $args = @((Join-Path $root 'shaders/kernels.slang'), '-I', (Join-Path $root 'shaders/lib'),
-              '-target', 'spirv', '-fvk-use-entrypoint-name') + $variants[$name] + @('-o', $spv)
-    & $Slangc @args
-    if ($LASTEXITCODE -ne 0) { throw "slangc failed for variant $name" }
-    Write-Host "built $spv"
+foreach ($src in @('kernels', 'primitives')) {
+    foreach ($name in $variants.Keys) {
+        $spv = Join-Path $out "$src.$name.spv"
+        $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'shaders/lib'),
+                  '-target', 'spirv', '-fvk-use-entrypoint-name') + $variants[$name] + @('-o', $spv)
+        & $Slangc @args
+        if ($LASTEXITCODE -ne 0) { throw "slangc failed for $src / $name" }
+        Write-Host "built $spv"
+    }
 }

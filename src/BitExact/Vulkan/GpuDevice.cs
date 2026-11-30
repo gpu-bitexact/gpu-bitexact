@@ -178,8 +178,9 @@ public sealed unsafe class GpuBuffer : IDisposable
 
 /// <summary>
 /// A logical device with one compute queue and a fixed pipeline layout:
-/// set 0 = { binding 0: input storage buffer, binding 1: output storage
-/// buffer }, 16 bytes of push constants. Every kernel in kernels.slang uses it.
+/// set 0 = four storage buffers (bindings 0..3; kernels.slang uses 0 = input
+/// and 1 = output), 16 bytes of push constants. Every kernel in this
+/// repository uses that layout.
 /// </summary>
 public sealed unsafe class GpuDevice : IDisposable
 {
@@ -188,7 +189,9 @@ public sealed unsafe class GpuDevice : IDisposable
     readonly nint _device;
     readonly nint _queue;
     readonly uint _family;
-    readonly ulong _cmdPool, _setLayout, _pipeLayout, _descPool, _descSet, _queryPool;
+    readonly ulong _cmdPool, _setLayout, _pipeLayout, _descPool, _descSet, _queryPool, _seqPool;
+    public const int Bindings = 4;
+    const uint MaxSequenceSteps = 1024;
     readonly nint _cmd;
     readonly uint _timestampBits;
     const uint MaxQueries = 512;
@@ -239,10 +242,10 @@ public sealed unsafe class GpuDevice : IDisposable
         Check(vkAllocateCommandBuffers(_device, &cbai, &cmd), "vkAllocateCommandBuffers");
         _cmd = cmd;
 
-        var bindings = stackalloc VkDescriptorSetLayoutBinding[2];
-        for (uint b = 0; b < 2; b++)
+        var bindings = stackalloc VkDescriptorSetLayoutBinding[Bindings];
+        for (uint b = 0; b < Bindings; b++)
             bindings[b] = new VkDescriptorSetLayoutBinding { binding = b, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = 1, stageFlags = SHADER_STAGE_COMPUTE };
-        var dslci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 2, pBindings = (nint)bindings };
+        var dslci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = Bindings, pBindings = (nint)bindings };
         ulong setLayout;
         Check(vkCreateDescriptorSetLayout(_device, &dslci, 0, &setLayout), "vkCreateDescriptorSetLayout");
         _setLayout = setLayout;
@@ -253,7 +256,7 @@ public sealed unsafe class GpuDevice : IDisposable
         Check(vkCreatePipelineLayout(_device, &plci, 0, &pipeLayout), "vkCreatePipelineLayout");
         _pipeLayout = pipeLayout;
 
-        var ps = new VkDescriptorPoolSize { type = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = 2 };
+        var ps = new VkDescriptorPoolSize { type = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = Bindings };
         var dpci = new VkDescriptorPoolCreateInfo { sType = ST_DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 1, pPoolSizes = (nint)(&ps) };
         ulong descPool;
         Check(vkCreateDescriptorPool(_device, &dpci, 0, &descPool), "vkCreateDescriptorPool");
@@ -262,6 +265,12 @@ public sealed unsafe class GpuDevice : IDisposable
         ulong set;
         Check(vkAllocateDescriptorSets(_device, &dsai, &set), "vkAllocateDescriptorSets");
         _descSet = set;
+
+        var sps = new VkDescriptorPoolSize { type = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = Bindings * MaxSequenceSteps };
+        var sdpci = new VkDescriptorPoolCreateInfo { sType = ST_DESCRIPTOR_POOL_CREATE_INFO, maxSets = MaxSequenceSteps, poolSizeCount = 1, pPoolSizes = (nint)(&sps) };
+        ulong seqPool;
+        Check(vkCreateDescriptorPool(_device, &sdpci, 0, &seqPool), "vkCreateDescriptorPool");
+        _seqPool = seqPool;
 
         var qpci = new VkQueryPoolCreateInfo { sType = ST_QUERY_POOL_CREATE_INFO, queryType = QUERY_TYPE_TIMESTAMP, queryCount = MaxQueries };
         ulong qp;
@@ -351,16 +360,74 @@ public sealed unsafe class GpuDevice : IDisposable
         finally { Marshal.FreeHGlobal(name); }
     }
 
-    void BindBuffers(GpuBuffer? input, GpuBuffer output)
+    void BindBuffers(GpuBuffer? input, GpuBuffer output) => WriteSet(_descSet, [input, output]);
+
+    void WriteSet(ulong set, IReadOnlyList<GpuBuffer?> buffers)
     {
-        var infos = stackalloc VkDescriptorBufferInfo[2];
-        var inb = input ?? _dummy;
-        infos[0] = new VkDescriptorBufferInfo { buffer = inb.Handle, offset = 0, range = inb.Size };
-        infos[1] = new VkDescriptorBufferInfo { buffer = output.Handle, offset = 0, range = output.Size };
-        var writes = stackalloc VkWriteDescriptorSet[2];
-        for (uint b = 0; b < 2; b++)
-            writes[b] = new VkWriteDescriptorSet { sType = ST_WRITE_DESCRIPTOR_SET, dstSet = _descSet, dstBinding = b, descriptorCount = 1, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, pBufferInfo = (nint)(infos + b) };
-        vkUpdateDescriptorSets(_device, 2, writes, 0, 0);
+        var infos = stackalloc VkDescriptorBufferInfo[Bindings];
+        var writes = stackalloc VkWriteDescriptorSet[Bindings];
+        for (int b = 0; b < Bindings; b++)
+        {
+            var buf = (b < buffers.Count ? buffers[b] : null) ?? _dummy;
+            infos[b] = new VkDescriptorBufferInfo { buffer = buf.Handle, offset = 0, range = buf.Size };
+            writes[b] = new VkWriteDescriptorSet { sType = ST_WRITE_DESCRIPTOR_SET, dstSet = set, dstBinding = (uint)b, descriptorCount = 1, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, pBufferInfo = (nint)(infos + b) };
+        }
+        vkUpdateDescriptorSets(_device, Bindings, writes, 0, 0);
+    }
+
+    /// <summary>One dispatch in a <see cref="RunSequence"/> batch.</summary>
+    public sealed record Step(ulong Pipeline, GpuBuffer?[] Buffers, Cpu.KernelParams Params, uint Groups);
+
+    /// <summary>
+    /// Records all steps into one command buffer with a full compute barrier
+    /// between consecutive steps, submits once and waits. Returns the GPU time
+    /// of the whole batch in microseconds (NaN without timestamps).
+    /// </summary>
+    public double RunSequence(IReadOnlyList<Step> steps)
+    {
+        if (steps.Count > MaxSequenceSteps) throw new ArgumentOutOfRangeException(nameof(steps));
+        Check(vkResetDescriptorPool(_device, _seqPool, 0), "vkResetDescriptorPool");
+        var sets = new ulong[steps.Count];
+        ulong layout = _setLayout;
+        for (int s = 0; s < steps.Count; s++)
+        {
+            var ai = new VkDescriptorSetAllocateInfo { sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = _seqPool, descriptorSetCount = 1, pSetLayouts = (nint)(&layout) };
+            ulong set;
+            Check(vkAllocateDescriptorSets(_device, &ai, &set), "vkAllocateDescriptorSets");
+            WriteSet(set, steps[s].Buffers);
+            sets[s] = set;
+        }
+        bool ts = HasTimestamps;
+        Check(vkResetCommandBuffer(_cmd, 0), "vkResetCommandBuffer");
+        var begin = new VkCommandBufferBeginInfo { sType = ST_COMMAND_BUFFER_BEGIN_INFO, flags = CMD_BUFFER_USAGE_ONE_TIME_SUBMIT };
+        Check(vkBeginCommandBuffer(_cmd, &begin), "vkBeginCommandBuffer");
+        if (ts) vkCmdResetQueryPool(_cmd, _queryPool, 0, 2);
+        var barrier = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ, dstAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ };
+        if (ts) vkCmdWriteTimestamp(_cmd, STAGE_TOP_OF_PIPE, _queryPool, 0);
+        for (int s = 0; s < steps.Count; s++)
+        {
+            if (s > 0) vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_COMPUTE_SHADER, 0, 1, &barrier, 0, 0, 0, 0);
+            var st = steps[s];
+            vkCmdBindPipeline(_cmd, PIPELINE_BIND_POINT_COMPUTE, st.Pipeline);
+            ulong set = sets[s];
+            vkCmdBindDescriptorSets(_cmd, PIPELINE_BIND_POINT_COMPUTE, _pipeLayout, 0, 1, &set, 0, null);
+            var pc = st.Params;
+            vkCmdPushConstants(_cmd, _pipeLayout, SHADER_STAGE_COMPUTE, 0, 16, &pc);
+            vkCmdDispatch(_cmd, st.Groups, 1, 1);
+        }
+        if (ts) vkCmdWriteTimestamp(_cmd, STAGE_BOTTOM_OF_PIPE, _queryPool, 1);
+        var toHost = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE, dstAccessMask = ACCESS_HOST_READ };
+        vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_HOST, 0, 1, &toHost, 0, 0, 0, 0);
+        Check(vkEndCommandBuffer(_cmd), "vkEndCommandBuffer");
+        nint cmd = _cmd;
+        var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
+        Check(vkQueueSubmit(_queue, 1, &submit, 0), "vkQueueSubmit");
+        Check(vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+        if (!ts) return double.NaN;
+        ulong* stamps = stackalloc ulong[2];
+        Check(vkGetQueryPoolResults(_device, _queryPool, 0, 2, 16, stamps, 8, QUERY_RESULT_64 | QUERY_RESULT_WAIT), "vkGetQueryPoolResults");
+        ulong mask = _timestampBits >= 64 ? ulong.MaxValue : (1UL << (int)_timestampBits) - 1;
+        return ((stamps[1] - stamps[0]) & mask) * Info.TimestampPeriodNs / 1000.0;
     }
 
     /// <summary>
@@ -419,6 +486,7 @@ public sealed unsafe class GpuDevice : IDisposable
         foreach (var m in _modules) vkDestroyShaderModule(_device, m, 0);
         vkDestroyQueryPool(_device, _queryPool, 0);
         vkDestroyDescriptorPool(_device, _descPool, 0);
+        vkDestroyDescriptorPool(_device, _seqPool, 0);
         vkDestroyPipelineLayout(_device, _pipeLayout, 0);
         vkDestroyDescriptorSetLayout(_device, _setLayout, 0);
         vkDestroyCommandPool(_device, _cmdPool, 0);

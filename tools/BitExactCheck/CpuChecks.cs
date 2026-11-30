@@ -105,6 +105,61 @@ public static class CpuChecks
         return $"softSqrt vs CPU sqrtss, all 2^32 inputs: {4294967296L - bad}/4294967296 identical (NaN payloads ignored), {sw.Elapsed.TotalSeconds:F1}s";
     }
 
+    /// <summary>Accuracy of softExp/softLog/softAtan2/softPow (run through the
+    /// Slang CPU build) and of the fast division/sqrt vs IEEE.</summary>
+    public static string AccuracySlang()
+    {
+        var lib = SlangCpuLib.Reference;
+        var sb = new StringBuilder();
+        sb.AppendLine("| function | inputs | max ulp | mean ulp | worst input |");
+        sb.AppendLine("|---|---|---|---|---|");
+        const int n = 1 << 20;
+        void Measure(string name, string range, Func<Rng, U4> gen, int lane, Func<U4, double> refFn)
+        {
+            var r = new Rng(0xACC2);
+            var inp = new U4[n];
+            for (int i = 0; i < n; i++) inp[i] = gen(r);
+            var o = new U4[n];
+            lib.RunParallel("t_transc", inp, o, 0, 0);
+            long max = 0, sum = 0; U4 worst = default;
+            for (int i = 0; i < n; i++)
+            {
+                uint got = lane switch { 0 => o[i].X, 1 => o[i].Y, 2 => o[i].Z, _ => o[i].W };
+                float want = (float)refFn(inp[i]);
+                long d = Ulp.Distance(got, U(want));
+                if (d == long.MaxValue) d = 1L << 40;
+                sum += d;
+                if (d > max) { max = d; worst = inp[i]; }
+            }
+            sb.AppendLine($"| {name} | {range} | {max} | {(double)sum / n:F3} | ({F(worst.X):G9}, {F(worst.Y):G9}, {F(worst.Z):G9}, {F(worst.W):G9}) |");
+        }
+        static U4 X(float a, float b, float c, float d) => new(U(a), U(b), U(c), U(d));
+        Measure("softExp", "x in [-87, 88]", r => X(r.Range(-87f, 88f), 1, 1, 1), 0, v => Math.Exp(F(v.X)));
+        Measure("softLog", "x = random normal, exponent [-126, 127]", r => X(0, r.Normal(-126, 127, false), 1, 1), 1, v => Math.Log(F(v.Y)));
+        Measure("softAtan2", "y, x random normals, exponent [-20, 20]", r => X(0, 1, r.Normal(-20, 20), r.Normal(-20, 20)), 2, v => Math.Atan2(F(v.Z), F(v.W)));
+        Measure("softPow", "x in [0.5, 2], y in [-8, 8]", r => X(0, r.Range(0.5f, 2f), r.Range(-8f, 8f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)));
+        Measure("softPow", "x in [1e-3, 1e3], y in [-4, 4]", r => X(0, MathF.Exp(r.Range(-6.9f, 6.9f)), r.Range(-4f, 4f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)));
+        return sb.ToString();
+    }
+
+    /// <summary>Fixed-point noise vs the plain float noise at the same points: with
+    /// a small cell, cell + frac/65536 is exact in a float, so both compute the
+    /// same expression; differences can only come from the software flush.</summary>
+    public static string FixedVsFloat()
+    {
+        var r = new Rng(0xF1F);
+        int n = 1 << 20, same = 0;
+        for (int i = 0; i < n; i++)
+        {
+            int cx = r.Int(-100, 100), cy = r.Int(-100, 100), cz = r.Int(-100, 100);
+            uint fx = r.Next() & 0xFFFF, fy = r.Next() & 0xFFFF, fz = r.Next() & 0xFFFF;
+            float x = cx + fx / 65536f, y = cy + fy / 65536f, z = cz + fz / 65536f;
+            uint seed = r.Next();
+            if (U(FixedNoise.GradNoise3Q(cx, cy, cz, fx, fy, fz, seed)) == U(Noise.GradNoise3(x, y, z, seed))) same++;
+        }
+        return $"Fixed-point gradNoise3Q vs plain gradNoise3 at |cell| < 100 (same expression, independent implementations): {same}/{n} bit-identical.\n";
+    }
+
     /// <summary>Accuracy (not determinism) of the software sin/exp2 and of .NET's
     /// MathF, against a double-precision reference rounded to float.</summary>
     public static string Accuracy()

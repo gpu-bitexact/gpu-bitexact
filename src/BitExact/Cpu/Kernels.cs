@@ -83,6 +83,27 @@ public static class Kernels
         return new(U(t[0]), U(acc), lanes, 0);
     }
 
+    public static U4 TNoiseQ(U4 v, KernelParams p)
+    {
+        int cx = (int)v.X, cy = (int)v.Y, cz = (int)v.W >> 16;
+        uint fx = v.Z & 0xFFFFu, fy = v.Z >> 16, fz = v.W & 0xFFFFu;
+        return new(U(FixedNoise.GradNoise3Q(cx, cy, cz, fx, fy, fz, p.Seed)), U(FixedNoise.ValueNoise3Q(cx, cy, cz, fx, fy, fz, p.Seed)),
+                   U(FixedNoise.Fbm3Q(cx, cy, cz, fx, fy, fz, p.Seed, p.Iters)), 0);
+    }
+
+    public static U4 TNoiseSafe(U4 v, KernelParams p)
+    {
+        float x = F(v.X), y = F(v.Y), z = F(v.Z);
+        return new(U(FixedNoise.GradNoise3Safe(x, y, z, v.W)), U(FixedNoise.Fbm3Safe(x, y, z, v.W, p.Iters)),
+                   U(GradNoise3(x, y, z, v.W)), U(Fbm3(x, y, z, v.W, p.Iters)));
+    }
+
+    public static U4 BFbmQ(uint i, KernelParams p)
+    {
+        uint hx = Pcg(i), hy = Pcg(i ^ 0x5bd1e995u), hz = Pcg(i + 0x27d4eb2fu);
+        return new(U(FixedNoise.Fbm3Q((int)(hx >> 22), (int)(hy >> 22), (int)(hz >> 26), hx & 0xFFFFu, hy & 0xFFFFu, hz & 0xFFFFu, p.Seed, p.Iters)), 0, 0, 0);
+    }
+
     // ---------------------------------------------------------------- bench
     static float BenchA(uint i, uint seed) => 1.0f + UnitFloat(Pcg(i ^ seed));
     static float BenchB(uint i, uint seed) => 1.5f + UnitFloat(Pcg((i + 0x68E31DA4u) ^ seed));
@@ -131,10 +152,13 @@ public static class Kernels
     public static U4 Probe(U4 v, KernelParams p)
     {
         float a = F(v.X), b = F(v.Y), c = F(v.Z);
-        uint mix = SoftDivBits(v.X, v.Y) ^ (SoftSqrtBits(v.Y) * 3u) ^ (U(SoftSin(c)) * 5u) ^ (U(SoftExp2(a * 0.25f)) * 7u);
+        // softDivFast/softSqrtFast are exact, so their reference is the slow integer version.
+        uint mix = SoftDivBits(v.X, v.Y) ^ (SoftSqrtBits(v.Y) * 3u) ^ (U(SoftSin(c)) * 5u) ^ (U(SoftExp2(a * 0.25f)) * 7u)
+                 ^ (SoftDivBits(v.Y, v.X) * 11u) ^ (SoftSqrtBits(v.Z) * 13u);
+        float q = FixedNoise.GradNoise3Q((int)v.W, (int)v.X, (int)(v.Y >> 16), v.Z & 0xFFFFu, v.Z >> 16, v.W & 0xFFFFu, v.Y);
         return new(U(a * b + c),
                    U(Fbm3(a, b, c, v.W, 6u)),
                    mix,
-                   (uint)FloorMod((int)v.W, 7) ^ (v.W * 2654435761u) ^ U((float)(int)v.W));
+                   (uint)FloorMod((int)v.W, 7) ^ (v.W * 2654435761u) ^ U((float)(int)v.W) ^ U(q));
     }
 }

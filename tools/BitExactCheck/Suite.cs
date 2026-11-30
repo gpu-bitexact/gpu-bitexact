@@ -8,7 +8,7 @@ namespace BitExactCheck;
 /// "unreliable" if the operation is known not to be specified exactly.</param>
 public sealed record TestCase(
     string Kernel, string Set, string[] Lanes, bool[] FloatLanes, string Expectation,
-    uint Iters, Func<U4[]>? MakeInputs, int Count, Func<int, U4[], U4> Cpu)
+    uint Iters, Func<U4[]>? MakeInputs, int Count, Func<int, U4[], U4>? Cpu)
 {
     public string Id => $"{Kernel}/{Set}";
     public bool Generated => MakeInputs is null;
@@ -74,6 +74,14 @@ public static class Suite
                 a[k++] = new U4(x, y, x, y);
         return a;
     }
+
+    static U4[] TranscTypical() => Gen(0x7A5Cu, r =>
+    {
+        float x = (r.Next() & 1) == 0 ? r.Range(-90f, 90f) : r.Range(-2f, 2f);
+        float y = (r.Next() & 7) == 0 ? BitConverter.UInt32BitsToSingle((r.Next() & 0x7FFFFF) | 1) : r.Normal(-30, 30, false);
+        float z = (r.Next() & 1) == 0 ? r.Range(-8f, 8f) : r.Normal(-20, 20);
+        return new U4(B(x), B(y), B(z), B(r.Normal(-20, 20)));
+    });
 
     static U4[] IntInputs() => Gen(0x1D7u, r =>
     {
@@ -142,6 +150,29 @@ public static class Suite
         t.Add(new("t_denorm", "subnormal", ["x*y", "x+y", "x-y", "floor(x)"], [true, true, true, true], "device", 0, DenormInputs, N, Each(Kernels.TDenorm, P0)));
         t.Add(new("t_reduce", "256/group", ["tree sum", "subgroup sum", "lanes"], [true, true, false], "mixed", 0, ReduceInputs, N / 256, (g, inp) => default));
 
+        var pq = new KernelParams(N, 8, 0x5EEDu, 0);
+        t.Add(new("t_noiseq", "random-cells", ["gradNoise3Q", "valueNoise3Q", "fbm3Q x8"], [true, true, true], "exact", 8,
+            () => Gen(0x9A1u, r => new U4(r.Next(), r.Next(), r.Next(), r.Next())), N, (i, a) => Kernels.TNoiseQ(a[i], pq)));
+        t.Add(new("t_noiseq", "near-lattice", ["gradNoise3Q", "valueNoise3Q", "fbm3Q x8"], [true, true, true], "exact", 8,
+            () => Gen(0x9A2u, r =>
+            {
+                uint Fr() => (r.Next() & 1) == 0 ? (uint)r.Int(0, 9) : 65535u - (uint)r.Int(0, 9);
+                uint cz = (uint)(r.Int(-2, 2) & 0xFFFF);
+                return new U4((uint)r.Int(-2, 2), (uint)r.Int(-2, 2), Fr() | (Fr() << 16), Fr() | (cz << 16));
+            }), N, (i, a) => Kernels.TNoiseQ(a[i], pq)));
+        foreach (var (name, c) in CoordSets)
+            t.Add(new("t_noisesafe", name, ["gradNoise3Safe", "fbm3Safe x8", "gradNoise3 (plain float)", "fbm3 x8 (plain float)"], [true, true, true, true], "exact", 8,
+                () => Coords(0x5AFEu + (uint)name.Length, c), N, (i, a) => Kernels.TNoiseSafe(a[i], new KernelParams(N, 8, 0, 0))));
+
+        U4 Fast(U4 v) => new(SoftMath.SoftDivBits(v.X, v.Y), SoftMath.SoftSqrtBits(v.X), SoftMath.SoftDivBits(v.Z, v.W), SoftMath.SoftSqrtBits(v.Z));
+        string[] fastLanes = ["softDivFast(x,y)", "softSqrtFast(x)", "softDivFast(z,w)", "softSqrtFast(z)"];
+        t.Add(new("t_softfast", "typical", fastLanes, [true, true, true, true], "exact", 0, MathTypical, N, (i, a) => Fast(a[i])));
+        t.Add(new("t_softfast", "bits", fastLanes, [true, true, true, true], "exact", 0, MathBits, N, (i, a) => Fast(a[i])));
+        string[] tl = ["softExp(x)", "softLog(y)", "softAtan2(z,w)", "softPow(y,z)"];
+        t.Add(new("t_transc", "typical", tl, [true, true, true, true], "exact", 0, TranscTypical, N, null));
+        t.Add(new("t_transc", "bits", tl, [true, true, true, true], "exact", 0, MathBits, N, null));
+        t.Add(new("t_transc_hw", "typical", ["exp(x)", "log(y)", "atan2(z,w)", "pow(y,z)"], [true, true, true, true], "unreliable", 0, TranscTypical, N, null));
+
         var pb = new KernelParams(N, 64, 7, 0);
         var pfb = new KernelParams(N, 8, 7, 0);
         t.Add(new("b_fbm", "chain", ["fbm3x8"], [true], "exact", 8, null, N, (i, _) => Kernels.BFbm((uint)i, pfb)));
@@ -153,11 +184,21 @@ public static class Suite
         t.Add(new("b_sin_soft", "chain64", ["q=softSin(q+a)"], [true], "exact", 64, null, N, (i, _) => Kernels.BSin((uint)i, pb, true)));
         t.Add(new("b_exp2_hw", "chain64", ["q=exp2(-q)+a"], [true], "unreliable", 64, null, N, (i, _) => Kernels.BExp2((uint)i, pb, false)));
         t.Add(new("b_exp2_soft", "chain64", ["q=softExp2(-q)+a"], [true], "exact", 64, null, N, (i, _) => Kernels.BExp2((uint)i, pb, true)));
+        var pfq = new KernelParams(N, 8, 7, 0);
+        t.Add(new("b_fbmq", "chain", ["fbm3Q x8"], [true], "exact", 8, null, N, (i, _) => Kernels.BFbmQ((uint)i, pfq)));
+        t.Add(new("b_div_fast", "chain64", ["q=softDivFast(a,q+b)"], [true], "exact", 64, null, N, (i, _) => Kernels.BDiv((uint)i, pb, true)));
+        t.Add(new("b_sqrt_fast", "chain64", ["q=softSqrtFast(q+a)"], [true], "exact", 64, null, N, (i, _) => Kernels.BSqrt((uint)i, pb, true)));
+        foreach (var (k, lane) in new[] { ("exp", "q=exp(-q)+a"), ("log", "q=log(q+a)"), ("atan2", "q=atan2(a,q+b)"), ("pow", "q=pow(a,q/4+1/2)") })
+        {
+            t.Add(new($"b_{k}_hw", "chain64", [lane], [true], "unreliable", 64, null, N, null));
+            t.Add(new($"b_{k}_soft", "chain64", [lane.Replace("=", "=soft ")], [true], "exact", 64, null, N, null));
+        }
         return t;
     }
 
     public static KernelParams ParamsFor(TestCase tc) => tc.Kernel switch
     {
+        "t_noiseq" => new KernelParams((uint)tc.Count, tc.Iters, 0x5EEDu, 0),
         "t_reduce" => new KernelParams(N, 0, 0, 0),
         _ when tc.Generated => new KernelParams((uint)tc.Count, tc.Iters, 7, 0),
         _ => new KernelParams((uint)tc.Count, tc.Iters, 0, 0),
