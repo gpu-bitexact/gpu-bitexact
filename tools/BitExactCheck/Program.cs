@@ -96,6 +96,7 @@ switch (cmd)
         }
         break;
     case "transfer": TransferCmd(); break;
+    case "gpudriven": GpuDrivenRun(); break;
     case "cppfixture": CppFixture(); break;
     case "basinlib": BasinLibCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
@@ -305,6 +306,34 @@ void SpillTreeCmd()
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
             Out(SpillTree.Report(dev, cache, Console.WriteLine));
+        }
+    }
+}
+
+void GpuDrivenRun()
+{
+    Out("## Erosion steps: host-driven against GPU-driven (one command buffer)");
+    Out();
+    Out("Submissions include the initial height map and the final readbacks (host-driven: heights, area; GPU-driven: status, one control word block per step, heights, area). GPU ms = sum of the timestamped submissions; wall ms = the whole call, readbacks included. Median of interleaved repeats.");
+    Out();
+    int repeats = int.Parse(opts.GetValueOrDefault("repeats", "3"));
+    var specs = opts.GetValueOrDefault("sizes", "10:3,12:3").Split(',').Select(x => x.Split(':')).Select(x => (lg: int.Parse(x[0]), steps: int.Parse(x[1]))).ToList();
+    var cpu = new Dictionary<(int, int), Erosion.Outcome>();
+    foreach (var (lg, steps) in specs.Where(x => x.lg <= 10)) { Console.WriteLine($"gpudriven: CPU reference {1 << lg}^2 x{steps}"); cpu[(lg, steps)] = Erosion.Cpu(lg, steps); }
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            if (ctx.Devices[i].DeviceType == "cpu") continue;
+            using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out("| map | pipeline | submissions | GPU ms | wall ms | rounds per step, bits |");
+            Out("|---|---|---|---|---|---|");
+            foreach (var (lg, steps) in specs)
+                Out(GpuDrivenCmd.Run(dev, lg, steps, repeats, Console.WriteLine, cpu.GetValueOrDefault((lg, steps)), int.Parse(opts.GetValueOrDefault("tilebound", "0"))).TrimEnd());
+            Out();
         }
     }
 }
@@ -637,7 +666,7 @@ void Bench()
         Out();
         Out("| operation | hardware µs | software µs | software / hardware (precise) | amortized ns per software op |");
         Out("|---|---|---|---|---|");
-        foreach (var (op, swk) in new[] { ("div", "b_div_soft"), ("div", "b_div_fast"), ("div", "b_div_normal"), ("div", "b_div_rcp"), ("sqrt", "b_sqrt_soft"), ("sqrt", "b_sqrt_fast"),
+        foreach (var (op, swk) in new[] { ("div", "b_div_soft"), ("div", "b_div_fast"), ("div", "b_div_normal"), ("div", "b_div_rcp"), ("div", "b_div_det"), ("div", "b_div_normal_det"), ("sqrt", "b_sqrt_soft"), ("sqrt", "b_sqrt_fast"),
                                           ("sin", "b_sin_soft"), ("exp2", "b_exp2_soft"), ("exp", "b_exp_soft"), ("log", "b_log_soft"),
                                           ("atan2", "b_atan2_soft"), ("pow", "b_pow_soft") })
         {
@@ -668,6 +697,8 @@ void Exhaustive()
             Out("- " + ExhaustiveRun.Run(dev, module, "x_fast", ["softDivFast(x, pcg(x))", "softDivFast(pcg(x'), x)", "softSqrtFast(x)"], ExhaustiveRun.FastRef, Console.WriteLine));
         if (sets.Contains("divn"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_divn", ["softDivNormal(x, pcg(x))", "softDivNormal(pcg(x'), x)", "softDivRcp(x, pcg(x))", "softDivRcp(pcg(x'), x)"], ExhaustiveRun.DivNRef, Console.WriteLine));
+        if (sets.Contains("ddet"))
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_ddet", ["softDivDet(x, pcg(x))", "softDivDet(pcg(x'), x)", "softDivNormalDet(x, pcg(x)) in contract"], ExhaustiveRun.DDetRef, Console.WriteLine));
         if (sets.Contains("det"))
         {
             Out("- " + ExhaustiveRun.Run(dev, module, "x_det", ["detRcp(x)", "detSqrt(x)", "detRsqrt(x)", "detDiv(x, h)"], ExhaustiveRun.DetRef, Console.WriteLine));

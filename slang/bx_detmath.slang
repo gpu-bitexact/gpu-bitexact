@@ -23,7 +23,8 @@ static const uint MANT = 0x007FFFFFu;
 static const uint QNAN = 0x7FC00000u;
 static const uint INFB = 0x7F800000u;
 
-// 1/m for m in [1, 2); result in (0.5, 1].
+// 1/m for m in [1, 2); result in (0.5, 1]. Also the reciprocal estimate of
+// bx_softmath's softDivDet (detRcpSignificand).
 float rcpCore(float m)
 {
     float y = asfloat(0x4007C1F0u) + m * (asfloat(0xBFBA2E8Cu) + m * asfloat(0x3EA57EB5u));
@@ -31,6 +32,8 @@ float rcpCore(float m)
     y = y * (2.0f - m * y);
     return y;
 }
+
+public float detRcpSignificand(float m) { return rcpCore(m); }
 
 // 1/sqrt(m) for m in [1, 4) (odd: m in [2, 4)).
 float rsqrtCore(float m, bool odd)

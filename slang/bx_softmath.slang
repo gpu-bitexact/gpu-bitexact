@@ -18,6 +18,7 @@
 //
 // No shift amount here can reach 32.
 module bx_softmath;
+import bx_detmath;
 
 static const uint SIGN_BIT = 0x80000000u;
 static const uint ABS_MASK = 0x7FFFFFFFu;
@@ -230,9 +231,39 @@ public uint softDivFastBits(uint a, uint b)
     return softDivFastPath(a, b, path);
 }
 
+// The quotient estimate for n0 / d0 with n0 in [1, 4), d0 in [1, 2).
+// EST 0: hardware division (an estimate within Vulkan's 2.5 ulp).
+// EST 2: no hardware division. The reciprocal comes from bx_detmath (a
+// polynomial seed and two Newton steps, within 2 ulp), times n0, plus one
+// residual step q + y*(n0 - d0*q). Only add, sub and mul on normal numbers
+// in [2^-26, 4), so the estimate itself is bit-exact on every device. Over
+// 2^26 significand pairs it was within 1 ulp of the correctly rounded
+// quotient (86% exact). Round 7: with RoundingModeRTE declared, NVIDIA's
+// hardware division became correctly rounded and 2.75x slower.
+float divEstimate<let EST : int>(float n0, float d0)
+{
+    if (EST == 0)
+        return hwDivEstimate(n0, d0);
+    float y = detRcpSignificand(d0);
+    float q = n0 * y;
+    return q + y * (n0 - d0 * q);
+}
+
 // path: 0 = fast path, 1 = special/subnormal (slow path by design),
-// 2 = the hardware estimate was more than CORRECTION_STEPS ulps off.
-public uint softDivFastPath(uint a, uint b, out uint path)
+// 2 = the estimate was more than CORRECTION_STEPS ulps off.
+public uint softDivFastPath(uint a, uint b, out uint path) { return softDivFastImpl<0>(a, b, path); }
+
+// Same contract and results as softDivFastBits (correctly rounded, every
+// input), with the estimate from add/sub/mul instead of hardware division.
+public uint softDivDetBits(uint a, uint b)
+{
+    uint path;
+    return softDivFastImpl<2>(a, b, path);
+}
+public uint softDivDetPath(uint a, uint b, out uint path) { return softDivFastImpl<2>(a, b, path); }
+public float softDivDet(float a, float b) { return asfloat(softDivDetBits(asuint(a), asuint(b))); }
+
+uint softDivFastImpl<let EST : int>(uint a, uint b, out uint path)
 {
     path = 1u;
     uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
@@ -249,7 +280,7 @@ public uint softDivFastPath(uint a, uint b, out uint path)
     uint mb = fb | HIDDEN;
 
     // Estimate on operands in [1, 4) / [1, 2): always normal, inside the spec range.
-    float q0 = hwDivEstimate(asfloat((lo ? 0x40000000u : 0x3F800000u) | fa), asfloat(0x3F800000u | fb));
+    float q0 = divEstimate<EST>(asfloat((lo ? 0x40000000u : 0x3F800000u) | fa), asfloat(0x3F800000u | fb));
     // Candidate significand straight from the bits: for q0 in [1, 2) this is
     // exactly q0 * 2^23; just outside that range it is off by at most one.
     uint q = asuint(q0) - 0x3F000000u;
@@ -284,7 +315,8 @@ public uint softDivFastPath(uint a, uint b, out uint path)
 // multiplier for the remainder (q * mb with both factors < 2^24); a quotient
 // significand that rounds up to 2^24 is restored by the correction step.
 // RCP selects the estimate: 0 = hardware division of the significands,
-// 1 = significand times the hardware reciprocal (one more correction step).
+// 1 = significand times the hardware reciprocal (one more correction step),
+// 2 = no hardware division (divEstimate<2>, softDivNormalDetBits).
 
 public bool divInContract(uint a, uint b)
 {
@@ -317,7 +349,7 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
     uint mb = fb | HIDDEN;
     float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
     float d0 = asfloat(0x3F800000u | fb);
-    float q0 = RCP != 0 ? n0 * hwDivEstimate(1.0f, d0) : hwDivEstimate(n0, d0);
+    float q0 = RCP == 2 ? divEstimate<2>(n0, d0) : RCP != 0 ? n0 * hwDivEstimate(1.0f, d0) : hwDivEstimate(n0, d0);
     uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
     int m = int(mb);
     int r = int((num << 23u) - q * mb);
@@ -341,6 +373,9 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
 public uint softDivNormalBits(uint a, uint b) { uint p; return softDivNormalImpl<0, 1>(a, b, p); }
 public uint softDivNormalPath(uint a, uint b, out uint path) { return softDivNormalImpl<0, 1>(a, b, path); }
 public uint softDivRcpBits(uint a, uint b) { uint p; return softDivNormalImpl<1, 2>(a, b, p); }
+public uint softDivNormalDetBits(uint a, uint b) { uint p; return softDivNormalImpl<2, 1>(a, b, p); }
+public uint softDivNormalDetPath(uint a, uint b, out uint path) { return softDivNormalImpl<2, 1>(a, b, path); }
+public float softDivNormalDet(float a, float b) { return asfloat(softDivNormalDetBits(asuint(a), asuint(b))); }
 public uint softDivRcpPath(uint a, uint b, out uint path) { return softDivNormalImpl<1, 2>(a, b, path); }
 public float softDivNormal(float a, float b) { return asfloat(softDivNormalBits(asuint(a), asuint(b))); }
 public float softDivRcp(float a, float b) { return asfloat(softDivRcpBits(asuint(a), asuint(b))); }

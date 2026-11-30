@@ -208,6 +208,20 @@ public uint4 bDivNormal(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+public uint4 bDivDet(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivDet(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDivNormalDet(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivNormalDet(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 public uint4 bDivRcp(uint i, uint iters, uint seed)
 {
     float a = benchA(i, seed), b = benchB(i, seed), q = a;
@@ -438,6 +452,18 @@ public uint4 xFast(uint bits)
     uint d1 = softDivFastPath(pcg(bits ^ 0x9E3779B9u), bits, p1);
     uint s0 = softSqrtFastPath(bits, p2);
     return uint4(d0, d1, s0, p0 | (p1 << 2u) | (p2 << 4u)); // w: which path each took (diagnostic)
+}
+
+// The divisions without hardware division (softDivDet, softDivNormalDet) on
+// every bit pattern as dividend and as divisor (other operand hashed);
+// w = paths of the first three lanes (diagnostic).
+public uint4 xDivDet(uint bits)
+{
+    uint a1 = pcg(bits ^ 0x9E3779B9u), p0, p1, p2 = 1u;
+    uint d0 = softDivDetPath(bits, pcg(bits), p0);
+    uint d1 = softDivDetPath(a1, bits, p1);
+    uint n0 = divInContract(bits, pcg(bits)) ? softDivNormalDetPath(bits, pcg(bits), p2) : 0u;
+    return uint4(d0, d1, n0, p0 | (p1 << 2u) | (p2 << 4u));
 }
 
 // The contract variants on every bit pattern as dividend / divisor (other

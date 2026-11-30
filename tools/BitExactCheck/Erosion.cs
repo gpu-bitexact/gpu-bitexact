@@ -117,6 +117,83 @@ public static class Erosion
         return new(d.Read(h, n), d.Read(area, n), d.GpuUs / 1000, rounds, routeUs / 1000);
     }
 
+    /// <summary>
+    /// The same erosion steps, recorded GPU-driven (DepressionsGpuDriven.cs).
+    /// <list type="bullet">
+    ///   <item>Every step of the run goes into one command buffer, with no host
+    ///     wait between rounds, steps or stages.</item>
+    ///   <item>Methods: Borůvka fill, active-tile flat distances, drainage area,
+    ///     and the composition rounds of the implicit solve.</item>
+    ///   <item>If any loop needed more batches than recorded (status word), the
+    ///     heights are restored from a snapshot and the run is redone with the
+    ///     host-driven loops.</item>
+    /// </list>
+    /// No sediment. <paramref name="fellBack"/> reports whether the fallback ran.
+    /// </summary>
+    /// <param name="compact">Use the compact buffer plan (Depressions.SharedScratch):
+    /// stage buffers share the Borůvka scratch.</param>
+    /// <param name="deviceBytes">Device-local bytes allocated for the run (all buffers live for the whole run).</param>
+    public static Outcome GpuDriven(GpuDevice dev, int log2W, int steps, out bool fellBack, out int recorded, out ulong deviceBytes,
+                                    bool compact = false, int tileRoundBound = 0)
+    {
+        if (SedRounds != 0) throw new NotSupportedException("GPU-driven erosion has no sediment rounds yet");
+        int w = 1 << log2W, n = w * w;
+        uint g = Groups(n);
+        using var d = new Depressions(dev) { UseBasins = true, TileRoundBound = tileRoundBound };
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+        ulong T(string e) => dev.Pipeline(terr, e);
+        var pc = new KernelParams((uint)n, U(DtU), U(DtK), (uint)log2W);
+        var pcr = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        ulong bytes0 = dev.AllocatedBytes;
+        var h = d.Temp(n); var h0 = d.Temp(n);
+        d.Run([new(dev.Pipeline(prim, "f_height"), [h], new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W), g)]);
+        var hk = d.Temp(n); var wA = d.Temp(n);
+        var rcv = d.Temp(n); var p = d.Temp(n);
+        GpuBuffer dA, lab, exit, tA, tB;
+        if (compact)
+        {
+            var sc = d.AllocScratch(n);
+            (dA, lab, exit, tA, tB) = (sc.Cb, sc.Cc, sc.Sl, sc.PA, sc.PB);
+        }
+        else { dA = d.Temp(n); lab = d.Temp(n); exit = d.Temp(n); tA = d.Temp(3L * n); tB = d.Temp(3L * n); }
+        var ctlE = Enumerable.Range(0, steps).Select(_ => d.Temp(8)).ToArray();
+        var st = new List<GpuDevice.Step> { d.ClearStatus(), new(dev.Pipeline(prim, "f_copy"), [h, h0], pcr, g) };
+        GpuBuffer area = h;
+        int eBatches = Depressions.JumpBatches(n);
+        for (int s = 0; s < steps; s++)
+        {
+            st.Add(new(T("t_init"), [h, hk, wA], pcr, g));
+            d.RecordFillBasins(st, hk, wA, log2W);
+            st.Add(new(T("t_flat_init"), [wA, dA, lab], pcr, g));
+            d.RecordDistBlocks(st, wA, dA, log2W);
+            st.Add(new(T("t_receiver"), [wA, dA, rcv, exit], pcr, g));
+            area = d.RecordAccumulate(st, rcv, n);
+            st.Add(new(T("e_pointer"), [wA, hk, rcv, p], pc, g));
+            st.Add(new(T("e_coef"), [h, p, area, tA], pc, g));
+            // Composition rounds: batches of 4 ping-pong rounds, so the result stays in tA.
+            st.Add(d.Loop(ctlE[s], g, 1));
+            for (int b = 0; b < eBatches; b++)
+            {
+                for (int k = 0; k < 4; k++) { st.Add(new(T("e_jump"), [tA, tB, null, ctlE[s]], pc, 0, ctlE[s])); (tA, tB) = (tB, tA); }
+                st.Add(d.Loop(ctlE[s], g, 0, last: b == eBatches - 1));
+            }
+            st.Add(new(T("e_final"), [tA, h], pc, g));
+        }
+        recorded = st.Count;
+        d.RunAll(st);
+        deviceBytes = dev.AllocatedBytes - bytes0;
+        double gpuMs = d.GpuUs / 1000;
+        fellBack = !d.StatusOk();
+        if (fellBack)
+        {
+            var r = Gpu(dev, log2W, steps, basins: true);
+            return r with { Ms = gpuMs + r.Ms };
+        }
+        var rounds = ctlE.Select(c => 4 * (int)d.Read(c, 5)[4]).ToArray();
+        return new(d.Read(h, n), d.Read(area, n), gpuMs, rounds, double.NaN);
+    }
+
     public static Outcome Cpu(int log2W, int steps)
     {
         int w = 1 << log2W, n = w * w;

@@ -87,6 +87,8 @@ KERNEL void b_exp2_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i
 KERNEL void b_div_fast(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivFast(i, pc.iters, pc.seed); }
 KERNEL void b_div_normal(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivNormal(i, pc.iters, pc.seed); }
 KERNEL void b_div_rcp(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivRcp(i, pc.iters, pc.seed); }
+KERNEL void b_div_det(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivDet(i, pc.iters, pc.seed); }
+KERNEL void b_div_normal_det(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivNormalDet(i, pc.iters, pc.seed); }
 KERNEL void b_div_dekker(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivDekker(i, pc.iters, pc.seed); }
 KERNEL void b_log_rat(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bLogRat(i, pc.iters, pc.seed); }
 KERNEL void b_pow_rat(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bPowRat(i, pc.iters, pc.seed); }
@@ -118,6 +120,7 @@ KERNEL void b_pow_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i)
 KERNEL void x_unary(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xUnary(pc.base + i); }
 KERNEL void x_fast(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xFast(pc.base + i); }
 KERNEL void x_divn(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDivN(pc.base + i); }
+KERNEL void x_ddet(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDivDet(pc.base + i); }
 KERNEL void x_det(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDet(pc.base + i); }
 KERNEL void x_det2(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDet2(pc.base + i); }
 KERNEL void x_transc(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xTransc(pc.base + i); }

@@ -58,6 +58,15 @@ BX_KERNEL void bn_update(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count)
 // [n] b0 = h keys, b1 = basin of cell, b2 = state -> b3 = W keys.
 BX_KERNEL void bn_final(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinFinal(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
 
+// GPU-driven loops (bxLoop): [1 thread] b1 = status, b2 = parent control
+// words, b3 = this loop's control words; pc.count = groups, pc.mode = mode,
+// pc.seed bit 0 = last batch (mode 0) or has a parent (mode 1).
+[shader("compute")][numthreads(1, 1, 1)]
+void bn_loop(uint3 id : SV_DispatchThreadID)
+{
+    bxLoop(pc.mode, pc.count, (pc.seed & 1u) != 0u, (pc.seed & 1u) != 0u, GpuWords(b3), GpuWords(b2), GpuWords(b1));
+}
+
 // Components of equal W: per round copy P -> Q (bn_copy), cc_hook, cc_jump.
 // [n] b0 -> b1 copy of count words.
 BX_KERNEL void bn_copy(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) b1.Store(id.x * 4u, b0.Load(id.x * 4u)); }

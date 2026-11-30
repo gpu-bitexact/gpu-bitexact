@@ -48,14 +48,14 @@ public static class ExhaustiveRun
                 lock (gate) for (int k = 0; k < 4; k++) local[k] += l[k];
             });
             for (int k = 0; k < 4; k++) bad[k] += local[k];
-            int pathLanes = kernel == "x_fast" ? 3 : kernel == "x_det2" ? 2 : 0;
+            int pathLanes = kernel == "x_fast" || kernel == "x_ddet" ? 3 : kernel == "x_det2" ? 2 : 0;
             foreach (var g in pathLanes > 0 ? got : [])
                 for (int k = 0; k < pathLanes; k++) paths[k, (g.W >> (2 * k)) & 3]++;
             if ((baseBits & 0x3FFFFFFF) == 0 && baseBits != 0)
                 log($"  {dev.Info.Name} {kernel}: {baseBits >> 30}/4 done, {sw.Elapsed.TotalSeconds:F0}s");
         }
         var parts = lanes.Select((name, k) => $"{name}: {bad[k]} mismatches" + (bad[k] > 0 ? $" (first {first[k]})" : ""));
-        string pathInfo = kernel == "x_fast" ? "; paths (fast / special-or-subnormal / estimate too far off): " +
+        string pathInfo = kernel == "x_fast" || kernel == "x_ddet" ? "; paths (fast / special-or-subnormal / estimate too far off): " +
             string.Join(", ", Enumerable.Range(0, 3).Select(k => $"{lanes[k]} {paths[k, 0]}/{paths[k, 1]}/{paths[k, 2]}"))
             : kernel == "x_det2" ? "; Dekker paths (decided in floats / outside the band / exact fallback in the band): " +
             string.Join(", ", Enumerable.Range(1, 2).Select(k => $"{lanes[k]} {paths[k - 1, 0]}/{paths[k - 1, 1]}/{paths[k - 1, 2]}")) : "";
@@ -89,6 +89,12 @@ public static class ExhaustiveRun
         uint n0 = InContract(a0, b0) ? SoftMath.SoftDivBits(a0, b0) : 0u;
         uint n1 = InContract(a1, b1) ? SoftMath.SoftDivBits(a1, b1) : 0u;
         return new(n0, n1, n0, n1);
+    }
+
+    public static U4 DDetRef(uint bits)
+    {
+        uint h = Hash.Pcg(bits);
+        return new(SoftMath.SoftDivBits(bits, h), SoftMath.SoftDivBits(Hash.Pcg(bits ^ 0x9E3779B9u), bits), InContract(bits, h) ? SoftMath.SoftDivBits(bits, h) : 0u, 0);
     }
 
     public static U4 DetRef(uint x) => new(DetMath.RcpBits(x), DetMath.SqrtBits(x), DetMath.RsqrtBits(x), DetMath.DivBits(x, Hash.Pcg(x)));

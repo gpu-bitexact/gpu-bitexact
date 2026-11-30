@@ -32,7 +32,7 @@ WebGPU/WGSL, GLSL, Metal or D3D.
 | `bx_basins_cpu` | `CpuWords`, the pointer view of `IWords`, for `slangc -target cpp` / `sharedlib` builds only |
 | `bx_basins_kernels` | ready-to-compile GPU kernels for `bx_basins` (the one file here that declares bindings, see below) |
 
-`VERSION` holds the version of this directory (0.7.0: RoundingModeRTE required; 0.6.0: `bx_basins` added).
+`VERSION` holds the version of this directory (0.8.0: `bxLoop` / `bn_loop` for GPU-driven loops, `softDivDet` and `softDivNormalDet` without hardware division; 0.7.0: RoundingModeRTE required; 0.6.0: `bx_basins` added).
 Replace the directory as a whole.
 
 Defines (all optional):
@@ -132,6 +132,43 @@ passes (swapping the two buffers each pass), and stop when ctl[3] stays 0.
    one CPU thread (the CPU build of this module). It sorts the edges, orients
    them from O and builds the nested tree. The edge set is unique, so the
    result is too.
+
+**Without the host between rounds (GPU-driven).** Steps 1–6 can be recorded
+into one command buffer, so they can run inside a frame or on an async queue:
+
+- **Loops.** Record every loop as a fixed number of batches, and make every
+  dispatch of it indirect from its control words (`ctl`: words 0–2 the
+  indirect arguments, 3 the change flag, 4 batches run). Around the batches,
+  `bn_loop` (one thread; `bxLoop`) does the work the host check did:
+  - mode 1 arms the loop. Its groups are set only if the enclosing loop's
+    control words (b2) still have groups, when `seed` bit 0 says there is
+    one.
+  - mode 0 after each batch sets the groups to 0 once a batch changed
+    nothing. `seed` bit 0 marks the last batch.
+  - mode 2 checks that a loop stopped (for `fd_args`-style loops).
+
+  Once a loop stops, the remaining batches are empty dispatches.
+- **Bounds.**
+  - Pointer jumping (`bn_jump_self`, `bn_jump`): ceil(log2 n) rounds, plus
+    one batch that sees no change.
+  - Borůvka: ceil(log2 N) + 2 rounds, because each round at least halves
+    the basins.
+  - Only the flat distances depend on the map. The harness uses the active
+    tiles of `shaders/terrain.slang` with w/8 rounds (at least 64), because
+    BFS would need about 4000 levels at 4096².
+- **Parity.** Batches of 4 ping-pong passes keep each result in the same
+  buffer, whatever the number of batches that ran.
+- **Overflow.** A loop still changing in its last batch, or not stopped at
+  a check, sets status word 0 (b1, sticky). Read it once, after the whole
+  run. If it is set, restore the inputs from a snapshot and redo the work
+  host-driven. The results are fixed points, so they are the same bits
+  either way.
+
+`tools/BitExactCheck/DepressionsGpuDriven.cs` records it this way.
+`results/2026-11-30-round8-gpu-driven.md` has the measurements:
+- a 4096² run of three erosion steps goes from 280 submissions with host
+  waits to one, with the same bits;
+- with the compact buffer plan, the device needs 76 B per cell.
 
 The repository checks all of this three ways: GPU kernels, this module
 compiled for the CPU, and independent C# algorithms (priority-flood, BFS,

@@ -314,6 +314,47 @@ public void bxFlatInit<W : IWords>(uint i, BxGrid g, W wk, W dist, W frontier)
         bxFlatPush(frontier, i);
 }
 
+// ---------------------------------------------------------- GPU-driven loops
+// Loop control for pipelines recorded without the host between rounds: a loop
+// is recorded as a fixed number of batches, every dispatch of it indirect from
+// its control words ctl, and this runs (one thread) around the batches.
+//   ctl: 0..2 indirect arguments (groups, 1, 1); 3 change flag, set by the
+//        loop's kernels (bxJumpSelf, bxBasinHook, bxBasinJump, bxCompHook,
+//        bxCompJump do); 4 batches that ran since the loop was armed.
+//   status: word 0 sticky, 1 when a loop still changed in its last recorded
+//        batch or had not stopped at a done check (the bound was too small:
+//        redo the work host-driven, from a snapshot).
+// mode 0 after a batch: keep the groups only if something changed (`last`:
+//        the last recorded batch, a change there is an overflow);
+// mode 1 arm: groups and a clear flag; with `hasParent`, groups only if the
+//        enclosing loop's control words still have groups (else 0);
+// mode 2 done check: the loop must have stopped.
+public void bxLoop<W : IWords>(uint mode, uint groups, bool last, bool hasParent, W ctl, W parent, W status)
+{
+    if (mode == 1u)
+    {
+        bool on = !hasParent || parent.get(0u) != 0u;
+        ctl.set(0u, on ? groups : 0u);
+        ctl.set(1u, 1u);
+        ctl.set(2u, 1u);
+        ctl.set(3u, 0u);
+        ctl.set(4u, 0u);
+        return;
+    }
+    if (mode == 2u)
+    {
+        if (ctl.get(0u) != 0u)
+            status.set(0u, 1u);
+        return;
+    }
+    bool changed = ctl.get(3u) != 0u;
+    ctl.set(4u, ctl.get(4u) + (ctl.get(0u) != 0u ? 1u : 0u));
+    if (changed && last)
+        status.set(0u, 1u);
+    ctl.set(0u, changed ? groups : 0u);
+    ctl.set(3u, 0u);
+}
+
 // [1] indirect group count (x, 1, 1) for the current frontier into args;
 // resets the next frontier's count.
 public void bxFlatArgs<W : IWords>(uint groupSize, W cur, W next, W args)

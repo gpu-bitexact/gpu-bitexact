@@ -242,7 +242,11 @@ public sealed unsafe partial class GpuDevice : IDisposable
     internal readonly ulong _setLayout, _pipeLayout;
     readonly ulong _cmdPool, _descPool, _descSet, _queryPool, _seqPool;
     public const int Bindings = 4;
-    const uint MaxSequenceSteps = 1024;
+    /// <summary>Distinct buffer bindings per RunSequence call (steps with the same
+    /// buffers share one descriptor set, so a sequence may have many more steps).</summary>
+    const uint MaxSequenceSteps = 4096;
+    /// <summary>Steps per RunSequence call.</summary>
+    public const int MaxSteps = 1 << 16;
     readonly nint _cmd;
     readonly uint _timestampBits;
     const uint MaxQueries = 2048;
@@ -578,16 +582,24 @@ public sealed unsafe partial class GpuDevice : IDisposable
     /// </summary>
     public double RunSequence(IReadOnlyList<Step> steps, double[]? perStepUs = null)
     {
-        if (steps.Count > MaxSequenceSteps) throw new ArgumentOutOfRangeException(nameof(steps));
+        if (steps.Count > MaxSteps) throw new ArgumentOutOfRangeException(nameof(steps));
         Check(vkResetDescriptorPool(_device, _seqPool, 0), "vkResetDescriptorPool");
         var sets = new ulong[steps.Count];
         ulong layout = _setLayout;
+        var byBinding = new Dictionary<(ulong, ulong, ulong, ulong), ulong>();
         for (int s = 0; s < steps.Count; s++)
         {
-            var ai = new VkDescriptorSetAllocateInfo { sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = _seqPool, descriptorSetCount = 1, pSetLayouts = (nint)(&layout) };
-            ulong set;
-            Check(vkAllocateDescriptorSets(_device, &ai, &set), "vkAllocateDescriptorSets");
-            WriteSet(set, steps[s].Buffers);
+            var b = steps[s].Buffers;
+            ulong H(int k) => k < b.Length && b[k] is not null ? b[k]!.Handle : 0;
+            var key = (H(0), H(1), H(2), H(3));
+            if (!byBinding.TryGetValue(key, out ulong set))
+            {
+                if (byBinding.Count >= MaxSequenceSteps) throw new ArgumentOutOfRangeException(nameof(steps), "too many distinct bindings");
+                var ai = new VkDescriptorSetAllocateInfo { sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = _seqPool, descriptorSetCount = 1, pSetLayouts = (nint)(&layout) };
+                Check(vkAllocateDescriptorSets(_device, &ai, &set), "vkAllocateDescriptorSets");
+                WriteSet(set, b);
+                byBinding[key] = set;
+            }
             sets[s] = set;
         }
         bool ts = HasTimestamps;

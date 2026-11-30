@@ -201,6 +201,7 @@ expressions in the same order with binary32 floats.
 | `softSqrtFastBits` | same scheme with `sqrt` on a radicand in [1, 4) and the exact test −s < N − s² ≤ s | identical to `softSqrtBits` | identical for **all 2^32 inputs** on both GPUs |
 | `softDivNormalBits` | `softDivFast` without the range tests, for callers that guarantee normal operands and a normal quotient (`divInContract`); the rare estimate that is still off keeps the exact slow path | correctly rounded within the contract; outside it unspecified but still device-independent | identical to `softDivBits` wherever the contract holds, for **all 2^32 dividends** and **all 2^32 divisors** on both GPUs |
 | `softDivRcpBits` | the same with the estimate `n · (1/d)` from the hardware reciprocal and two correction steps | as above | as above |
+| `softDivDetBits`, `softDivNormalDetBits` | as `softDivFastBits` / `softDivNormalBits`, but no hardware division: the estimate is the detRcp reciprocal (seed + two Newton steps) times n, plus one residual step, all add/sub/mul on normal numbers | identical to `softDivBits` | identical for **all 2^32 dividends** and **all 2^32 divisors** on both GPUs, with the slow path never taken because the estimate was off. On NVIDIA under RTE it is 8% faster than `softDivFast`; on the AMD iGPU it is 25% slower (round 8) |
 | `softExp` | fdlibm-style x = n·ln2 + r with two-part ln 2, Taylor degree 7, 2^n on the exponent bits; below 2^-126 → +0 | ≤1 ulp on [-87, 88] | identical for **all 2^32 inputs** |
 | `softLog`, `softLog2` | table reduction without division: 2^k·m, m_i from the top 4 bits of m, d = m − m_i exact, r = d·RN(1/m_i), log(m_i) as a (hi, lo) pair, degree-8 log1p(r); log2 as a double-float (Fast2Sum, TwoSum, Dekker product with log2 e). The 16-entry tables are select trees, not arrays (round 5: arrays end up in per-thread memory on NVIDIA); `-DBX_LOG_ARRAY` uses arrays, same bits | ≤1 ulp over **all** positive normal inputs; 99.94% (log) and 99.97% (log2) exact | identical for **all 2^32 inputs** (log), both table forms |
 | `softLogRational`, `softLog2Rational` | the round-2 version: fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp (log), ≤2 ulp (log2) over all positive normals, 99.3% exact | identical for **all 2^32 inputs** (log) |
@@ -727,10 +728,22 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   Make the decisions on the GPU instead:
   - run fixed iteration counts;
   - or use indirect dispatches whose group count a kernel sets to zero
-    once nothing changes (`fd_args`, `bk_args` already do this).
+    once nothing changes (`fd_args`, `bk_args`, and `bn_loop` for any loop).
 
   Because every iterative step computes a fixed point (§10), this changes
   the time, not the bits.
+
+  [measured] Done for the erosion pipeline (round 8). Each loop is recorded
+  as a fixed number of batches, the bounds come from the algorithm, and a
+  sticky overflow flag sends the rare miss back to the host-driven path.
+  Three 4096² steps then take one submission instead of 280, with the same
+  bits. The details are in `slang/README.md`, "Without the host between
+  rounds".
+  - Wall time fell 9–42% on NVIDIA.
+  - GPU time: NVIDIA −24% at 1024², +11% at 4096²; the AMD iGPU +19% at
+    1024², 0 to −23% at 4096².
+  - A one-submission run can take seconds on a slow GPU. Submit one step or
+    one stage per command buffer there, back to back without host waits.
 - **Read back into host-visible cached memory, never from VRAM or uncached
   memory.** CPU reads of the NVIDIA BAR ran at 20–55 MB/s, and reads of
   uncached memory at about 250 MB/s. A memcpy out of cached memory runs at
@@ -760,6 +773,11 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
 - **Device memory:** the harness pipeline needs 148–192 B per cell, an upper
   bound since it keeps every temporary. That is 0.58–0.75 GB at 2048² and
   2.3–3.0 GB at 4096². [measured]
+  - The GPU-driven erosion run needs 136 B per cell with one buffer per use.
+  - Its compact plan (later stages borrow the Borůvka scratch) needs 76 B
+    per cell, or 72 B without the fallback snapshot: 1216 MiB at 4096².
+    That fits 1.5 GB, not 1 GB.
+  - Sediment rounds are not included. [measured, round 8]
 
 ## Sources
 

@@ -1,3 +1,161 @@
+# Report, round 8 (2026-11-30): GPU-driven pipeline, compact buffers, division without hardware division
+
+**Answer.** The erosion pipeline now runs without the host between rounds,
+with the same bits.
+
+- **Submissions.** Three 4096² erosion steps take 1 submission instead of
+  280 host-waited ones, 8 counting the initial map and the readbacks.
+- **NVIDIA (RTX 3080 Ti).** Wall time drops by 9–42%. GPU time drops at
+  1024² and rises 11% at 4096².
+- **AMD iGPU.** GPU time is up to 19% higher at 1024². At 4096² it is the
+  same, or 23% lower with the compact buffers.
+- **Memory.** With the compact buffer plan the device needs 76 B per cell,
+  1216 MiB at 4096². That fits a 1.5 GB budget, not 1 GB.
+- **Division.** A correctly rounded division without hardware division
+  (`softDivDet`) gives the same bits as before. Over all 2^32 dividends and
+  divisors it never needs the slow path. On NVIDIA under RTE it is 8% faster
+  than `softDivFast`; on AMD it is 25% slower. The default stays.
+
+Same machine and drivers as round 7. Every module declares RoundingModeRTE.
+The data are in [results](results/2026-11-30-round8-gpu-driven.md).
+
+## R8.1 Convergence on the GPU
+
+Every host-checked loop of the pipeline is now recorded as a fixed number
+of batches.
+
+- **How a loop stops.** Each dispatch of a loop is indirect from its control
+  words. `bn_loop` (`bxLoop` in slang/bx_basins, library 0.8.0) runs after
+  each batch and sets the group count to 0 once a batch changed nothing.
+  The remaining batches are then empty dispatches. A nested loop is armed
+  only while its enclosing loop still runs.
+- **Bounds.**
+
+  | loop | bound |
+  |---|---|
+  | pointer jumping (receiver roots, Borůvka parents, the affine composition of the implicit solve) | ceil(log2 n) rounds, plus one batch to see no change |
+  | Borůvka rounds | ceil(log2 N) + 2 (each round at least halves the basins) |
+  | drainage area | already GPU-side (`f_ctl`) |
+  | flat distances, active tiles (`bk_*`) | w/8 rounds, at least 64 |
+
+  Flat distances are the only data-dependent loop. They use active tiles
+  instead of the BFS frontier: about 160 rounds at 4096², against about
+  4000 BFS levels. The distances are unique, so the method does not change
+  them.
+- **Parity.** Batches of 4 ping-pong passes keep every result in a fixed
+  buffer.
+- **Overflow.** A loop that is still changing in its last batch sets a
+  sticky status word. The host reads it once, at the end. If it is set, the
+  run is redone host-driven from a snapshot (fixed points: same bits). It
+  never triggered here, including with tighter bounds (176 and 56 active-tile
+  rounds).
+- **Recording.** `GpuDevice.RunSequence` now shares descriptor sets between
+  steps with the same buffers. That allows 65536 steps per command buffer.
+  A run records 4151 steps (1024² ×3) or 7442 (4096² ×3).
+
+Median of 3 interleaved repeats:
+
+| map ×3 steps | device | submissions | GPU ms, host-driven → GPU-driven → compact | wall ms, same order |
+|---|---|---|---|---|
+| 1024² | RTX 3080 Ti | 146 → 8 | 44.4 → 33.7 → 34.6 | 88.8 → 58.4 → 51.3 |
+| 4096² | RTX 3080 Ti | 280 → 8 | 327.8 → 363.8 → 368.0 | 517.0 → 468.3 → 443.1 |
+| 1024² | AMD iGPU | 146 → 8 | 231.8 → 276.8 → 274.5 | 286.7 → 306.5 → 296.1 |
+| 4096² | AMD iGPU | 280 → 8 | 9207 → 9152 → 7057 | 10723 → 9528 → 7357 |
+
+- **Bits.** Heights and drainage area are bit-identical to the host-driven
+  run in every row, and to the C# CPU reference at 1024².
+- **Where the time goes.** A shorter active-tile bound did not change the
+  GPU time measurably, so the empty dispatches are not the cost. The GPU
+  time differences come from the method change for the flat distances
+  (active tiles instead of BFS) and from scheduling.
+- **Noise.** A second run had NVIDIA's host-driven 4096² time at 707 ms
+  instead of 328 ms with nothing changed. GPU times here vary by tens of
+  percent between runs.
+- **One submission can be long.** 4096² ×3 is a single submission of 7–9 s
+  on the AMD iGPU. It ran without a device loss here. An application should
+  submit one step or one stage per command buffer (back to back, no host
+  wait) on slow GPUs, to stay clear of driver timeouts.
+
+## R8.2 Temporary buffers
+
+The GPU-driven run allocates everything up front. Measured device-local
+bytes:
+
+| plan | B per cell | 4096² |
+|---|---|---|
+| one buffer per use | 136 | 2176 MiB |
+| compact | 76 | 1216 MiB |
+| compact without the snapshot | 72 | 1152 MiB |
+
+- **Compact plan.** The stages of a step run one after another, so the
+  later ones borrow the Borůvka scratch (13 N words). After the fill, it
+  holds the flat distances, labels and exits, then the accumulation
+  buffers, the drainage area and the two triple buffers of the implicit
+  solve.
+- **What stays live.** Heights, keys, W, receivers and the solve pointers,
+  plus the snapshot for the fallback.
+- **Speed.** The compact plan was not slower, and on the AMD iGPU at 4096²
+  it was 23% faster (fewer pages).
+- **Budget.** 4096² fits 1.5 GB but not 1 GB. With 1 GB, the region side is
+  2048² (76 B × 4M = 304 MiB). 4096² would need a smaller Borůvka scratch,
+  which is not done.
+- **Sediment.** The sediment rounds are not in the GPU-driven path yet, so
+  this does not cover them.
+
+## R8.3 Division without hardware division
+
+Round 7 found that NVIDIA's hardware division became 2.75× slower under
+RoundingModeRTE. The correctly rounded divisions that use it as an estimate
+became 17–26% slower.
+
+- **The new estimate.** It uses only add, sub and mul: the detRcp
+  reciprocal (a polynomial seed plus two Newton steps), times the
+  numerator, plus one residual step q + y·(n − d·q). Then comes the same
+  exact integer correction as before (one step), with the slow path when the
+  estimate is off.
+- **Accuracy.** Over 2^26 significand pairs on the CPU the estimate was
+  within 1 ulp (86% exact).
+- **New functions.**
+  - `softDivDetBits` / `softDivDet`: the full range, like `softDivFast`.
+  - `softDivNormalDetBits`: the `divInContract` contract, like
+    `softDivNormal`.
+- **Exhaustive.** All 2^32 dividends and all 2^32 divisors (other operand
+  hashed), on both GPUs: 0 mismatches against `softDivBits`. The "estimate
+  too far off" fallback ran 0 times. The path counts are identical on both
+  GPUs, because the estimate itself is bit-exact. `softDivFast` on the AMD
+  iGPU fell back 1.5 million times per 2^32, with the same results.
+
+64 chained divisions per thread, `bench --rounds 7`, precise with RTE, µs:
+
+| kernel | RTX 3080 Ti | AMD iGPU |
+|---|---|---|
+| hardware a/b | 342.0 | 1087.3 |
+| softDivFast | 1167.4 | 12328.7 |
+| softDivDet | 1074.2 | 15377.3 |
+| softDivNormal | 987.2 | 10662.7 |
+| softDivNormalDet | 999.4 | 13711.9 |
+| softDivRcp | 1166.3 | 13237.2 |
+
+- **On NVIDIA.** `softDivDet` is 8% faster than `softDivFast` and recovers
+  part of the RTE cost; before RTE, softDivFast was about 920 µs. The
+  contract versions are level.
+- **On the AMD iGPU.** The det versions are 25–29% slower: its hardware
+  division is cheap, and the extra float operations are not.
+- **Defaults.** None of them changes. `softDivDet` is there for NVIDIA-heavy
+  division code that wants it. Its results are the same bits, so switching
+  is safe at any time.
+
+## Open questions after round 8
+
+- **Recording the remaining loops.** Sediment rounds, components and the
+  spill tree are not recorded GPU-driven yet.
+- **Memory.** Can the Borůvka scratch shrink, so that 4096² fits 1 GB?
+- **AMD GPU time.** Why is it higher at 1024² when GPU-driven?
+- **Division.** A cheaper estimate without hardware division: one Newton
+  step fewer plus two correction steps?
+- **Carried over.** The Intel UHD fBm mismatch (waiting for v2/v3 data) and
+  NVIDIA's wrong values with real calls (R7.3).
+
 # Report, round 7 (2026-11-30): external devices, self-test v2
 
 **Answer.** Three NVIDIA generations pass. Two AMD GPUs and one Intel GPU

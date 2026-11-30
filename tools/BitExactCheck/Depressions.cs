@@ -11,7 +11,7 @@ namespace BitExactCheck;
 /// built from different algorithms: priority-flood for the filled surface,
 /// breadth-first search for flat distances and components.
 /// </summary>
-public sealed class Depressions : IDisposable
+public sealed partial class Depressions : IDisposable
 {
     const int WG = 256, TS = 32;
     public const uint INF = 0xFFFFFFFFu;
