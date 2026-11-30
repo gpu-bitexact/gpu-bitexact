@@ -34,6 +34,8 @@ uint[] apis = opts.GetValueOrDefault("api", "1.3,1.4").Split(',')
     .Select(s => s.Trim().Split('.')).Select(p => Vk.MakeVersion(uint.Parse(p[0]), uint.Parse(p[1]))).ToArray();
 int? onlyDevice = opts.TryGetValue("device", out var ds) ? int.Parse(ds) : null;
 if (opts.TryGetValue("pipeline-variant", out var pv)) Shaders.Pipeline = pv;
+// The harness compiles many variants: driver disk caches off unless --driver-cache keep|<dir>.
+Console.WriteLine(DriverShaderCache.Apply(opts.GetValueOrDefault("driver-cache")));
 int repeats = int.Parse(opts.GetValueOrDefault("repeats", "50"));
 
 // Extra Vulkan drivers for this process only (e.g. a software implementation
@@ -129,7 +131,8 @@ switch (cmd)
             using var ctx = new VkContext(apis[^1], validation);
             foreach (int i in DeviceIndices(ctx))
             {
-                if (!ctx.Devices[i].Extensions.Contains("VK_AMD_shader_info")) continue;
+                // With --spv every device builds the pipelines (ISA only where VK_AMD_shader_info exists).
+                if (!opts.ContainsKey("spv") && !ctx.Devices[i].Extensions.Contains("VK_AMD_shader_info")) continue;
                 using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true, ShaderInfo: true));
                 Out($"### {dev.Info.Name}");
                 Out();

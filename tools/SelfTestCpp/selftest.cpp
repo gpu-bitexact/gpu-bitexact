@@ -52,6 +52,7 @@ static std::string osName()
     return b;
 }
 static void disableImplicitLayers() { _putenv_s("VK_LOADER_LAYERS_DISABLE", "~implicit~"); }
+static void setEnv(const char* k, const char* v) { _putenv_s(k, v); }
 #else
 #include <dlfcn.h>
 #include <sys/utsname.h>
@@ -59,6 +60,7 @@ static void* openVulkan() { return dlopen("libvulkan.so.1", RTLD_NOW); }
 static void* symbol(void* lib, const char* name) { return dlsym(lib, name); }
 static std::string osName() { utsname u{}; uname(&u); return std::string(u.sysname) + " " + u.release; }
 static void disableImplicitLayers() { setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 1); }
+static void setEnv(const char* k, const char* v) { setenv(k, v, 1); }
 #endif
 
 extern "C" void bx_ref_probe(uint32_t* inp, uint32_t* outp, int32_t n);
@@ -951,11 +953,12 @@ struct Row
 int main(int argc, char** argv)
 {
     const char *jsonPath = nullptr, *mdPath = nullptr;
-    bool doBench = false, doDiag = true;
+    bool doBench = false, doDiag = true, keepCache = false;
     for (int i = 1; i < argc; i++)
     {
         if (!std::strcmp(argv[i], "--bench")) doBench = true;
         else if (!std::strcmp(argv[i], "--no-diag")) doDiag = false;
+        else if (!std::strcmp(argv[i], "--keep-driver-cache")) keepCache = true;
         else if (!std::strcmp(argv[i], "--dump-spirv") && i + 1 < argc)
         {
             // Development aid: write the diagnostic modules as the devices get them (for spirv-val).
@@ -974,7 +977,7 @@ int main(int argc, char** argv)
         }
         else if (!std::strcmp(argv[i], "--json") && i + 1 < argc) jsonPath = argv[++i];
         else if (!std::strcmp(argv[i], "--md") && i + 1 < argc) mdPath = argv[++i];
-        else { std::printf("usage: bitexact-selftest-cpp [--json <file>] [--md <file>] [--bench] [--no-diag]\n"); return 2; }
+        else { std::printf("usage: bitexact-selftest-cpp [--json <file>] [--md <file>] [--bench] [--no-diag] [--keep-driver-cache]\n"); return 2; }
     }
 
     // CPU reference (generated from the same Slang by slangc), pinned by the C# digest.
@@ -995,6 +998,16 @@ int main(int argc, char** argv)
     std::printf("SPIR-V: selftest.precise.spv (embedded, FNV-1a 0x%016llX)\n\n", (unsigned long long)fnv(kSpv_selftest, sizeof kSpv_selftest / 4));
 
     disableImplicitLayers();
+    // Every run compiles fresh shader variants that nothing reads back: keep
+    // them out of the drivers' disk caches. NVIDIA: a cache path that does not
+    // exist disables it (__GL_SHADER_DISK_CACHE=0 is the Linux switch); Mesa:
+    // MESA_SHADER_CACHE_DISABLE. AMD's Windows driver has no known switch.
+    if (!keepCache)
+    {
+        setEnv("__GL_SHADER_DISK_CACHE_PATH", "no-driver-shader-cache-not-created/x");
+        setEnv("__GL_SHADER_DISK_CACHE", "0");
+        setEnv("MESA_SHADER_CACHE_DISABLE", "true");
+    }
     void* lib = openVulkan();
     if (!lib) { std::printf("No Vulkan loader: install a Vulkan driver.\n"); return 2; }
     gipa = (PFN_vkGetInstanceProcAddr)symbol(lib, "vkGetInstanceProcAddr");

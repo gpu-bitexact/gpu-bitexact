@@ -339,6 +339,21 @@ Options:
   example an unpacked lavapipe). `--only-icd` uses only that driver.
 - Implicit layers are disabled unless `--keep-implicit-layers` is given.
 
+**Driver shader caches.** Drivers keep every compiled pipeline in an on-disk
+cache. A test run compiles many variants that nothing reads back, so the
+harness and both self-tests turn the caches off by default.
+- `--driver-cache keep` (C++ self-test: `--keep-driver-cache`) keeps them.
+- `--driver-cache <dir>` moves them to `<dir>`.
+- NVIDIA: on Windows its Vulkan cache is `%LOCALAPPDATA%\NVIDIA\GLCache`.
+  `__GL_SHADER_DISK_CACHE_PATH` moves it, and a path that does not exist
+  disables it. `__GL_SHADER_DISK_CACHE=0` had no effect on Windows; it is
+  the Linux switch.
+- Mesa: `MESA_SHADER_CACHE_DISABLE=true`.
+- AMD on Windows: no known switch. It fills a few tens of MB in
+  `%LOCALAPPDATA%\AMD\VkCache`.
+- Your own test tools that compile many shader variants should do the same
+  (`DriverShaderCache.Disable()` in `src/BitExact/Vulkan`).
+
 The exit code is 3 when a bit-identity check fails (audit, Slang CPU target,
 terrain pipelines), so the commands work as a gate. CI runs them on Mesa
 lavapipe; see [CONTRIBUTING.md](CONTRIBUTING.md) and

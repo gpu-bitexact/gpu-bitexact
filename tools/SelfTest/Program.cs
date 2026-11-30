@@ -23,6 +23,10 @@ using BitExact.Vulkan;
 string? spvPath = null, jsonPath = null, mdPath = null;
 bool bench = args.Contains("--bench");
 bool acceptSoftware = args.Contains("--accept-software");
+// Driver disk caches off (each run compiles fresh variants), unless --driver-cache keep|<dir>.
+string? cacheChoice = null;
+for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--driver-cache") cacheChoice = args[i + 1];
+Console.WriteLine(DriverShaderCache.Apply(cacheChoice));
 for (int i = 0; i < args.Length - 1; i++)
 {
     if (args[i] == "--spv") spvPath = args[i + 1];
