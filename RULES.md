@@ -632,6 +632,58 @@ Rules can be broken by a driver update. Ship a self-test:
   atomics, probe result, audit result); `--bench` adds the cost of the
   software functions relative to the hardware instruction.
 
+## 13. Talking to the GPU: copies, submissions, queues
+
+None of this changes any bits. It decides whether a bit-exact pipeline is
+fast enough to use inside an application. Numbers are from REPORT.md round 6
+(RTX 3080 Ti and AMD iGPU).
+
+- **The fixed cost dominates small transfers.** One submission with a fence
+  wait costs 48–73 µs, with a 99th percentile up to 0.8 ms on NVIDIA. So a
+  4 KB and a 64 KB readback cost the same, and 4 MB takes 0.36–0.42 ms end
+  to end. Batch small reads into one submission. [measured]
+- **Host waits inside a pipeline cost more than bandwidth does.** 64
+  dependent dispatches take 0.06–0.33 ms of GPU time in one command buffer,
+  2.0–3.4 ms as 64 submissions chained by a timeline semaphore, and
+  4.2–5.6 ms with a host wait after each. The harness's 4096² erosion step
+  makes 94 host-waited submissions for its convergence flags. [measured]
+  Make the decisions on the GPU instead:
+  - run fixed iteration counts;
+  - or use indirect dispatches whose group count a kernel sets to zero
+    once nothing changes (`fd_args`, `bk_args` already do this).
+
+  Because every iterative step computes a fixed point (§10), this changes
+  the time, not the bits.
+- **Read back into host-visible cached memory, never from VRAM or uncached
+  memory.** CPU reads of the NVIDIA BAR ran at 20–55 MB/s, and reads of
+  uncached memory at about 250 MB/s. A memcpy out of cached memory runs at
+  20–25 GB/s. CPU writes into BAR or uncached memory are fine (21–25 GB/s).
+  [measured]
+- **Use the transfer queue for large copies.** It is the only queue whose
+  copies overlap compute: 43–67% of the serial time saved. On the AMD iGPU
+  it is also the only queue that copies at full speed: 24–29 GB/s, against
+  6.4–7.6 GB/s on the graphics and compute queues. Buffers shared by several
+  queue families need concurrent sharing or ownership transfers. [measured]
+- **Async compute: a compute-only family, never a second graphics-family
+  queue.** In a 60 Hz frame-like compute load, background chunks on a
+  compute-only queue left the frame time unchanged and did 0.2–0.7 s of work
+  per second. On a second queue of the graphics family they were time-sliced
+  with the frame: up to twice the frame time on NVIDIA, and stalls of a whole
+  chunk on AMD. Queue priorities made no measurable difference. [measured,
+  with a compute stand-in for rendering]
+- **Keep regions resident and do not stitch what fits.** Reading back two
+  4096² buffers per step costs 17–26 ms; a quantized 256² window costs
+  0.1–0.3 ms. A whole-map fill on the RTX 3080 Ti (47 ms) beats a CPU
+  perimeter-graph round trip (944 ms), whose transfers are only 2% of it. On
+  the AMD iGPU the CPU is faster (0.79 s against 1.6 s). Both give the same
+  bits. [measured]
+- **Point queries go to a host copy.** A lookup in host memory costs
+  2–4 ns; a GPU round trip costs 57–78 µs, whatever the batch size up to
+  4096. [measured]
+- **Device memory:** the harness pipeline needs 148–192 B per cell, an upper
+  bound since it keeps every temporary. That is 0.58–0.75 GB at 2048² and
+  2.3–3.0 GB at 4096². [measured]
+
 ## Sources
 
 - Vulkan specification, appendix *SPIR-V Environment*, *Precision and Operation
@@ -658,6 +710,7 @@ Rules can be broken by a driver update. Ship a self-test:
   to solve the stream power equation governing fluvial incision and landscape
   evolution*, Geomorphology 180–181, 2013 (the erosion step).
 - FastFlow, Pacific Graphics 2024 (pointer-jumping flow accumulation).
+- Vulkan specification, *Synchronization and Cache Control* (timeline semaphores), *Devices and Queues* (queue families, priorities), *Memory Allocation* (memory types and heaps).
 - R. Barnes, *Parallel priority-flood depression filling for trillion cell
   digital elevation models on desktops or clusters*, Computers & Geosciences
   96, 2016; *Parallel non-divergent flow accumulation for trillion cell

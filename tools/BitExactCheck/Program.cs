@@ -18,6 +18,8 @@ using BitExactCheck;
 //   chunks      the depression pipeline chunk by chunk (--size 10)
 //   erosion     implicit stream-power steps (--sizes 10:10,12:3)
 //   cputerrain  the depression pipeline on the CPU: Slang DLL, lavapipe, C#
+//   transfer    GPU <-> CPU communication: copies, submissions, queues, frames,
+//               resident pipeline, stitching round trip, memory per cell, point queries
 //   all         info, cpu, probe, compare, bench, slangcpu, prims
 //
 // Options: --api 1.3,1.4   --device <index>   --out <file.md>   --validation
@@ -93,6 +95,7 @@ switch (cmd)
             Out(Stitching.Run(int.Parse(sp[0]), int.Parse(sp[1]), Console.WriteLine));
         }
         break;
+    case "transfer": TransferCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
@@ -189,6 +192,40 @@ void ChunksCmd()
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
             Out(Chunks.Report(dev, lg, cpu, Console.WriteLine));
+        }
+    }
+}
+
+void TransferCmd()
+{
+    // --parts copies,fixed,overlap,frames,resident,stitch,vram,points  --sizes 12 (resident, stitch, points)  --steps 3
+    var parts = opts.GetValueOrDefault("parts", "copies,fixed,overlap,frames,resident,stitch,vram,points").Split(',').ToHashSet();
+    int lg = int.Parse(opts.GetValueOrDefault("sizes", "12").Split(',')[0]);
+    int steps = int.Parse(opts.GetValueOrDefault("steps", "3"));
+    Out("## GPU <-> CPU communication");
+    Out();
+    Out("GPU times from timestamps; host-side times are wall clock (median; a series whose 90th percentile exceeds twice its median was measured once more and is marked †).");
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            if (ctx.Devices[i].DeviceType == "cpu") continue;
+            using (var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true, Lanes: true)))
+            {
+                Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+                Out();
+                Out(Transfer.Facts(dev));
+                if (parts.Contains("copies")) { Out("#### Copies"); Out(); Out(Transfer.Copies(dev, Console.WriteLine)); }
+                if (parts.Contains("fixed")) { Out("#### Fixed costs"); Out(); Out(Transfer.Fixed(dev, Console.WriteLine)); }
+                if (parts.Contains("overlap")) { Out("#### Copy and compute at the same time"); Out(); Out(Transfer.Overlap(dev, Console.WriteLine)); }
+                if (parts.Contains("resident")) { Out("#### Resident pipeline vs per-step readback"); Out(); Out(Transfer.Resident(dev, lg, steps, Console.WriteLine)); }
+                if (parts.Contains("stitch")) { Out("#### Stitching: GPU vs CPU round trip"); Out(); Out(Transfer.Stitch(dev, lg, 8, Console.WriteLine)); }
+                if (parts.Contains("vram")) { Out("#### Device memory per cell"); Out(); Out(Transfer.Vram(dev, [11, 12], Console.WriteLine)); }
+                if (parts.Contains("points")) { Out("#### Point queries"); Out(); Out(Transfer.Points(dev, lg, Console.WriteLine)); }
+            }
+            if (parts.Contains("frames")) { Out("#### Frame-like load with background compute"); Out(); Out(Transfer.Frames(ctx, i, Console.WriteLine)); }
         }
     }
 }

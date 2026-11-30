@@ -1,4 +1,4 @@
-# Compiles shaders/kernels, primitives, terrain, selftest and fma (.slang) into
+# Compiles shaders/kernels, primitives, terrain, selftest, fma, basins and transfer (.slang) into
 # one SPIR-V module per floating-point variant. Output goes to shaders/bin/ (git-ignored).
 #
 #   default     : slangc -fp-mode default          (no NoContraction; drivers may fuse)
@@ -38,7 +38,7 @@ $variants = [ordered]@{
 }
 
 & $Slangc -v
-foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins')) {
+foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins', 'transfer')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
         $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'slang'), '-I', (Join-Path $root 'shaders/lib'),

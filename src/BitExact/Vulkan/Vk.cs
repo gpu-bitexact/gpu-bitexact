@@ -151,6 +151,31 @@ public struct VkQueryPoolCreateInfo
     public uint sType; public nint pNext; public uint flags; public uint queryType; public uint queryCount; public uint pipelineStatistics;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct VkFenceCreateInfo { public uint sType; public nint pNext; public uint flags; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkSemaphoreCreateInfo { public uint sType; public nint pNext; public uint flags; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkSemaphoreTypeCreateInfo { public uint sType; public nint pNext; public uint semaphoreType; public ulong initialValue; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkTimelineSemaphoreSubmitInfo
+{
+    public uint sType; public nint pNext; public uint waitSemaphoreValueCount; public nint pWaitSemaphoreValues;
+    public uint signalSemaphoreValueCount; public nint pSignalSemaphoreValues;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkSemaphoreWaitInfo { public uint sType; public nint pNext; public uint flags; public uint semaphoreCount; public nint pSemaphores; public nint pValues; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkSemaphoreSignalInfo { public uint sType; public nint pNext; public ulong semaphore; public ulong value; }
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkBufferCopy { public ulong srcOffset; public ulong dstOffset; public ulong size; }
+
 public static unsafe class Vk
 {
     const string Lib = "vulkan-1";
@@ -166,9 +191,15 @@ public static unsafe class Vk
         ST_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES = 50, ST_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES = 52,
         ST_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001,
         ST_PHYSICAL_DEVICE_FEATURES_2 = 1000059000, ST_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES = 51,
-        ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR = 1000579000;
+        ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR = 1000579000,
+        ST_FENCE_CREATE_INFO = 8, ST_SEMAPHORE_CREATE_INFO = 9, ST_SEMAPHORE_TYPE_CREATE_INFO = 1000207002,
+        ST_TIMELINE_SEMAPHORE_SUBMIT_INFO = 1000207003, ST_SEMAPHORE_WAIT_INFO = 1000207004, ST_SEMAPHORE_SIGNAL_INFO = 1000207005;
 
-    public const uint QUEUE_COMPUTE_BIT = 0x2;
+    public const uint QUEUE_GRAPHICS_BIT = 0x1, QUEUE_COMPUTE_BIT = 0x2, QUEUE_TRANSFER_BIT = 0x4;
+    public const uint SHARING_CONCURRENT = 1, SEMAPHORE_TYPE_TIMELINE = 1;
+    public const uint BUFFER_USAGE_TRANSFER_SRC = 0x1, BUFFER_USAGE_TRANSFER_DST = 0x2;
+    public const uint STAGE_TRANSFER = 0x1000, STAGE_ALL_COMMANDS = 0x10000;
+    public const uint ACCESS_TRANSFER_READ = 0x800, ACCESS_TRANSFER_WRITE = 0x1000;
     public const uint MEM_DEVICE_LOCAL = 0x1, MEM_HOST_VISIBLE = 0x2, MEM_HOST_COHERENT = 0x4, MEM_HOST_CACHED = 0x8;
     public const uint BUFFER_USAGE_STORAGE = 0x20, BUFFER_USAGE_INDIRECT = 0x100;
     public const uint DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
@@ -243,6 +274,19 @@ public static unsafe class Vk
     [DllImport(Lib)] public static extern int vkQueueSubmit(nint queue, uint count, VkSubmitInfo* submits, ulong fence);
     [DllImport(Lib)] public static extern int vkQueueWaitIdle(nint queue);
 
+    [DllImport(Lib)] public static extern void vkCmdCopyBuffer(nint cmd, ulong src, ulong dst, uint count, VkBufferCopy* regions);
+    [DllImport(Lib)] public static extern void vkCmdFillBuffer(nint cmd, ulong dst, ulong offset, ulong size, uint data);
+    [DllImport(Lib)] public static extern int vkCreateFence(nint device, VkFenceCreateInfo* info, nint alloc, ulong* fence);
+    [DllImport(Lib)] public static extern void vkDestroyFence(nint device, ulong fence, nint alloc);
+    [DllImport(Lib)] public static extern int vkResetFences(nint device, uint count, ulong* fences);
+    [DllImport(Lib)] public static extern int vkGetFenceStatus(nint device, ulong fence);
+    [DllImport(Lib)] public static extern int vkWaitForFences(nint device, uint count, ulong* fences, uint waitAll, ulong timeout);
+    [DllImport(Lib)] public static extern int vkCreateSemaphore(nint device, VkSemaphoreCreateInfo* info, nint alloc, ulong* semaphore);
+    [DllImport(Lib)] public static extern void vkDestroySemaphore(nint device, ulong semaphore, nint alloc);
+    [DllImport(Lib)] public static extern int vkWaitSemaphores(nint device, VkSemaphoreWaitInfo* info, ulong timeout);
+    [DllImport(Lib)] public static extern int vkSignalSemaphore(nint device, VkSemaphoreSignalInfo* info);
+    [DllImport(Lib)] public static extern int vkGetSemaphoreCounterValue(nint device, ulong semaphore, ulong* value);
+    [DllImport(Lib)] public static extern void vkResetQueryPool(nint device, ulong pool, uint first, uint count);
     [DllImport(Lib)] public static extern int vkCreateQueryPool(nint device, VkQueryPoolCreateInfo* info, nint alloc, ulong* pool);
     [DllImport(Lib)] public static extern void vkDestroyQueryPool(nint device, ulong pool, nint alloc);
     [DllImport(Lib)] public static extern int vkGetQueryPoolResults(nint device, ulong pool, uint first, uint count, nuint dataSize, void* data, ulong stride, uint flags);

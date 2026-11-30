@@ -21,6 +21,8 @@ public static class Erosion
     public static int SedRounds = 0;
     /// <summary>CPU side: largest |h^(k+1) - h^(k)| after each Jacobi round of the last step.</summary>
     public static double[] LastResiduals = [];
+    /// <summary>GPU side: called after every step with (step, heights, drainage area).</summary>
+    public static Action<int, GpuBuffer, GpuBuffer>? AfterStep;
     static uint Groups(int n) => (uint)((n + WG - 1) / WG);
     static float F(uint b) => BitConverter.UInt32BitsToSingle(b);
     static uint U(float f) => BitConverter.SingleToUInt32Bits(f);
@@ -110,6 +112,7 @@ public static class Erosion
                 }
                 d.Run([new(dev.Pipeline(prim, "f_copy"), [hcur, h], pc, g)]);
             }
+            AfterStep?.Invoke(s, h, area);
         }
         return new(d.Read(h, n), d.Read(area, n), d.GpuUs / 1000, rounds, routeUs / 1000);
     }

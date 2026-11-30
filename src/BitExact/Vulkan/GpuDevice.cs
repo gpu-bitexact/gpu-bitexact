@@ -37,7 +37,13 @@ public sealed record DeviceInfo(
 }
 
 /// <summary>Optional features to enable when opening a device.</summary>
-public sealed record DeviceOptions(bool Int64Atomics = false, bool ShaderFma = false);
+/// <remarks>With <c>Lanes</c>, the device also gets a second queue of the main
+/// family (if it has one), a queue of an async compute family and one of a
+/// dedicated transfer family (if they exist), timeline semaphores and host query
+/// reset; buffers are then shared concurrently by all those families
+/// (<see cref="GpuLane"/>). <c>AsyncPriority</c> is the queue priority of the
+/// second main queue and of the async compute queue (the main queue has 1).</remarks>
+public sealed record DeviceOptions(bool Int64Atomics = false, bool ShaderFma = false, bool Lanes = false, float AsyncPriority = 1f);
 
 /// <summary>
 /// One Vulkan instance created with a chosen apiVersion. The apiVersion passed
@@ -193,6 +199,10 @@ public enum MemoryKind
 public sealed unsafe class GpuBuffer : IDisposable
 {
     readonly nint _device;
+    internal GpuDevice? Owner;
+    internal ulong AllocSize;
+    /// <summary>Memory type index the buffer lives in.</summary>
+    public int MemoryType { get; internal set; }
     public ulong Handle { get; }
     public ulong Memory { get; }
     public ulong Size { get; }
@@ -209,6 +219,7 @@ public sealed unsafe class GpuBuffer : IDisposable
 
     public void Dispose()
     {
+        if (Owner is not null) { Owner.AllocatedBytes -= AllocSize; Owner = null; }
         if (Mapped != null) vkUnmapMemory(_device, Memory);
         vkDestroyBuffer(_device, Handle, 0);
         vkFreeMemory(_device, Memory, 0);
@@ -221,14 +232,15 @@ public sealed unsafe class GpuBuffer : IDisposable
 /// and 1 = output), 16 bytes of push constants. Every kernel in this
 /// repository uses that layout.
 /// </summary>
-public sealed unsafe class GpuDevice : IDisposable
+public sealed unsafe partial class GpuDevice : IDisposable
 {
     public DeviceInfo Info { get; }
     readonly nint _pd;
-    readonly nint _device;
+    internal readonly nint _device;
     readonly nint _queue;
     readonly uint _family;
-    readonly ulong _cmdPool, _setLayout, _pipeLayout, _descPool, _descSet, _queryPool, _seqPool;
+    internal readonly ulong _setLayout, _pipeLayout;
+    readonly ulong _cmdPool, _descPool, _descSet, _queryPool, _seqPool;
     public const int Bindings = 4;
     const uint MaxSequenceSteps = 1024;
     readonly nint _cmd;
@@ -236,9 +248,18 @@ public sealed unsafe class GpuDevice : IDisposable
     const uint MaxQueries = 2048;
     readonly Dictionary<(ulong, string), ulong> _pipelines = new();
     readonly List<ulong> _modules = new();
-    readonly GpuBuffer _dummy;
+    internal readonly GpuBuffer _dummy;
     readonly uint _memTypeCount;
     readonly (uint Flags, uint Heap)[] _memTypes = new (uint, uint)[32];
+    readonly ulong[] _heapSizes = new ulong[16];
+    readonly uint[] _heapFlags = new uint[16];
+    readonly uint[] _shareFamilies = [];
+    internal readonly List<(string Name, uint Family, uint Index, uint Flags, uint TimestampBits)> _lanes = new();
+
+    /// <summary>Bytes of device-local memory currently allocated for buffers of this device, and the peak since it was last reset.</summary>
+    public ulong AllocatedBytes { get => _alloc; internal set { _alloc = value; if (value > PeakAllocatedBytes) PeakAllocatedBytes = value; } }
+    ulong _alloc;
+    public ulong PeakAllocatedBytes { get; set; }
 
     public DeviceOptions Options { get; }
 
@@ -270,15 +291,43 @@ public sealed unsafe class GpuDevice : IDisposable
         {
             ulong size = *(ulong*)(mp + 264 + h * 16);
             uint flags = *(uint*)(mp + 272 + h * 16);
+            _heapSizes[h] = size; _heapFlags[h] = flags;
             var types = Enumerable.Range(0, (int)_memTypeCount).Where(t => _memTypes[t].Heap == h)
                 .Select(t => $"{t}:{((_memTypes[t].Flags & MEM_DEVICE_LOCAL) != 0 ? "D" : "")}{((_memTypes[t].Flags & MEM_HOST_VISIBLE) != 0 ? "V" : "")}{((_memTypes[t].Flags & MEM_HOST_CACHED) != 0 ? "C" : "")}");
             heaps.Add($"heap {h} {size / (1024 * 1024)} MiB{((flags & 1) != 0 ? " device-local" : "")} [types {string.Join(" ", types)}]");
         }
         MemoryLayout = string.Join("; ", heaps);
+        HeapCount = (int)heapCount;
+        QueueFamilies = string.Join("; ", qf.Select((q, i) =>
+            $"family {i}: {((q.queueFlags & QUEUE_GRAPHICS_BIT) != 0 ? "G" : "")}{((q.queueFlags & QUEUE_COMPUTE_BIT) != 0 ? "C" : "")}{((q.queueFlags & QUEUE_TRANSFER_BIT) != 0 ? "T" : "")} x{q.queueCount}, timestamp bits {q.timestampValidBits}"));
 
-        float prio = 1.0f;
-        var qci = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = _family, queueCount = 1, pQueuePriorities = (nint)(&prio) };
-        var dci = new VkDeviceCreateInfo { sType = ST_DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = (nint)(&qci) };
+        float* prio = stackalloc float[4];
+        prio[0] = 1.0f; prio[1] = options.AsyncPriority; prio[2] = options.AsyncPriority; prio[3] = 1.0f;
+        var qcis = stackalloc VkDeviceQueueCreateInfo[3];
+        uint nqci = 1;
+        uint mainCount = options.Lanes ? Math.Min(2u, qf[_family].queueCount) : 1u;
+        qcis[0] = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = _family, queueCount = mainCount, pQueuePriorities = (nint)prio };
+        _lanes.Add(("main", _family, 0, qf[_family].queueFlags, qf[_family].timestampValidBits));
+        if (mainCount > 1) _lanes.Add(("main-2", _family, 1, qf[_family].queueFlags, qf[_family].timestampValidBits));
+        if (options.Lanes)
+        {
+            for (uint i = 0; i < nq; i++)
+                if (i != _family && (qf[i].queueFlags & QUEUE_COMPUTE_BIT) != 0 && (qf[i].queueFlags & QUEUE_GRAPHICS_BIT) == 0)
+                {
+                    qcis[nqci++] = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = i, queueCount = 1, pQueuePriorities = (nint)(prio + 2) };
+                    _lanes.Add(("async-compute", i, 0, qf[i].queueFlags, qf[i].timestampValidBits));
+                    break;
+                }
+            for (uint i = 0; i < nq; i++)
+                if ((qf[i].queueFlags & (QUEUE_COMPUTE_BIT | QUEUE_GRAPHICS_BIT)) == 0 && (qf[i].queueFlags & QUEUE_TRANSFER_BIT) != 0)
+                {
+                    qcis[nqci++] = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = i, queueCount = 1, pQueuePriorities = (nint)(prio + 3) };
+                    _lanes.Add(("transfer", i, 0, qf[i].queueFlags, qf[i].timestampValidBits));
+                    break;
+                }
+            _shareFamilies = _lanes.Select(l => l.Family).Distinct().ToArray();
+        }
+        var dci = new VkDeviceCreateInfo { sType = ST_DEVICE_CREATE_INFO, queueCreateInfoCount = nqci, pQueueCreateInfos = (nint)qcis };
         // Optional features: Features2 (shaderInt64) -> Vulkan12Features (int64 atomics) -> FMA.
         byte* f2 = stackalloc byte[512];
         byte* f12 = stackalloc byte[512];
@@ -287,10 +336,15 @@ public sealed unsafe class GpuDevice : IDisposable
         nint fmaName = Marshal.StringToHGlobalAnsi("VK_KHR_shader_fma");
         nint* extNames = stackalloc nint[1];
         extNames[0] = fmaName;
-        if (options.Int64Atomics || options.ShaderFma)
+        if (options.Int64Atomics || options.ShaderFma || options.Lanes)
         {
             *(uint*)f2 = ST_PHYSICAL_DEVICE_FEATURES_2; *(nint*)(f2 + 8) = (nint)f12;
             *(uint*)f12 = ST_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            if (options.Lanes)
+            {
+                *(uint*)(f12 + 16 + 36 * 4) = 1;         // hostQueryReset
+                *(uint*)(f12 + 16 + 37 * 4) = 1;         // timelineSemaphore
+            }
             if (options.Int64Atomics)
             {
                 *(uint*)(f2 + 16 + 40 * 4) = 1;          // shaderInt64
@@ -363,9 +417,22 @@ public sealed unsafe class GpuDevice : IDisposable
 
     /// <summary>Memory heaps and their types (D device-local, V host-visible, C cached).</summary>
     public string MemoryLayout { get; }
+    /// <summary>Queue families: G graphics, C compute, T transfer, queue count, timestamp bits.</summary>
+    public string QueueFamilies { get; }
+    public int HeapCount { get; }
+    public int MemoryTypeCount => (int)_memTypeCount;
+    /// <summary>Property flags and heap of memory type <paramref name="i"/>.</summary>
+    public (uint Flags, int Heap) MemoryTypeInfo(int i) => (_memTypes[i].Flags, (int)_memTypes[i].Heap);
+    /// <summary>Size in bytes and flags (1 = device-local) of heap <paramref name="h"/>.</summary>
+    public (ulong Size, uint Flags) HeapInfo(int h) => (_heapSizes[h], _heapFlags[h]);
+    /// <summary>Names of the queues opened (main, main-2, async-compute, transfer).</summary>
+    public IReadOnlyList<string> LaneNames => _lanes.Select(l => l.Name).ToArray();
 
     /// <summary>Memory type index chosen for <see cref="MemoryKind.DeviceOnly"/> buffers (-1 before the first).</summary>
     public int DeviceOnlyType { get; private set; } = -1;
+
+    /// <summary>Submissions made by <see cref="RunSequence"/> and <see cref="Dispatch"/>, each followed by a host wait.</summary>
+    public long Submits;
 
     public bool HasTimestamps => _timestampBits > 0 && Info.TimestampPeriodNs > 0;
 
@@ -381,13 +448,44 @@ public sealed unsafe class GpuDevice : IDisposable
         return -1;
     }
 
-    public GpuBuffer CreateBuffer(ulong size, MemoryKind kind)
+    ulong NewBuffer(ulong size, out VkMemoryRequirements req)
     {
-        var bci = new VkBufferCreateInfo { sType = ST_BUFFER_CREATE_INFO, size = size, usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_INDIRECT };
+        var bci = new VkBufferCreateInfo { sType = ST_BUFFER_CREATE_INFO, size = size, usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_INDIRECT | BUFFER_USAGE_TRANSFER_SRC | BUFFER_USAGE_TRANSFER_DST };
+        uint* fams = stackalloc uint[4];
+        if (_shareFamilies.Length > 1)
+        {
+            for (int i = 0; i < _shareFamilies.Length; i++) fams[i] = _shareFamilies[i];
+            bci.sharingMode = SHARING_CONCURRENT; bci.queueFamilyIndexCount = (uint)_shareFamilies.Length; bci.pQueueFamilyIndices = (nint)fams;
+        }
         ulong buf;
         Check(vkCreateBuffer(_device, &bci, 0, &buf), "vkCreateBuffer");
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(_device, buf, &req);
+        VkMemoryRequirements r;
+        vkGetBufferMemoryRequirements(_device, buf, &r);
+        req = r;
+        return buf;
+    }
+
+    /// <summary>A buffer in memory type <paramref name="type"/> (index as in <see cref="MemoryTypeInfo"/>);
+    /// null if buffers cannot use that type or the allocation fails.</summary>
+    public GpuBuffer? CreateBufferOfType(ulong size, int type)
+    {
+        ulong buf = NewBuffer(size, out var req);
+        if ((req.memoryTypeBits & (1u << type)) == 0) { vkDestroyBuffer(_device, buf, 0); return null; }
+        var mai = new VkMemoryAllocateInfo { sType = ST_MEMORY_ALLOCATE_INFO, allocationSize = req.size, memoryTypeIndex = (uint)type };
+        ulong mem;
+        if (vkAllocateMemory(_device, &mai, 0, &mem) != 0) { vkDestroyBuffer(_device, buf, 0); return null; }
+        Check(vkBindBufferMemory(_device, buf, mem, 0), "vkBindBufferMemory");
+        void* mapped = null;
+        if ((_memTypes[type].Flags & MEM_HOST_VISIBLE) != 0)
+            Check(vkMapMemory(_device, mem, 0, size, 0, &mapped), "vkMapMemory");
+        ulong dl = (_memTypes[type].Flags & MEM_DEVICE_LOCAL) != 0 ? req.size : 0;
+        AllocatedBytes += dl;
+        return new GpuBuffer(_device, buf, mem, size, mapped) { Owner = this, AllocSize = dl, MemoryType = type };
+    }
+
+    public GpuBuffer CreateBuffer(ulong size, MemoryKind kind)
+    {
+        ulong buf = NewBuffer(size, out var req);
         (uint required, uint preferred) = kind switch
         {
             MemoryKind.Upload => (MEM_HOST_VISIBLE | MEM_HOST_COHERENT, MEM_DEVICE_LOCAL),
@@ -413,7 +511,9 @@ public sealed unsafe class GpuDevice : IDisposable
         void* mapped = null;
         if ((_memTypes[mai.memoryTypeIndex].Flags & MEM_HOST_VISIBLE) != 0)
             Check(vkMapMemory(_device, mem, 0, size, 0, &mapped), "vkMapMemory");
-        return new GpuBuffer(_device, buf, mem, size, mapped);
+        ulong dl = (_memTypes[mai.memoryTypeIndex].Flags & MEM_DEVICE_LOCAL) != 0 ? req.size : 0;
+        AllocatedBytes += dl;
+        return new GpuBuffer(_device, buf, mem, size, mapped) { Owner = this, AllocSize = dl, MemoryType = (int)mai.memoryTypeIndex };
     }
 
     public ulong LoadModule(byte[] spirv)
@@ -450,7 +550,7 @@ public sealed unsafe class GpuDevice : IDisposable
 
     void BindBuffers(GpuBuffer? input, GpuBuffer output) => WriteSet(_descSet, [input, output]);
 
-    void WriteSet(ulong set, IReadOnlyList<GpuBuffer?> buffers)
+    internal void WriteSet(ulong set, IReadOnlyList<GpuBuffer?> buffers)
     {
         var infos = stackalloc VkDescriptorBufferInfo[Bindings];
         var writes = stackalloc VkWriteDescriptorSet[Bindings];
@@ -521,6 +621,7 @@ public sealed unsafe class GpuDevice : IDisposable
         var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
         Check(vkQueueSubmit(_queue, 1, &submit, 0), "vkQueueSubmit");
         Check(vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+        Submits++;
         if (!ts) return double.NaN;
         var stamps = new ulong[queries];
         fixed (ulong* sp = stamps)
@@ -568,6 +669,7 @@ public sealed unsafe class GpuDevice : IDisposable
         var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
         Check(vkQueueSubmit(_queue, 1, &submit, 0), "vkQueueSubmit");
         Check(vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+        Submits++;
 
         if (!ts) return Array.Empty<double>();
         var stamps = new ulong[repeats * 2];
@@ -583,6 +685,7 @@ public sealed unsafe class GpuDevice : IDisposable
     public void Dispose()
     {
         vkDeviceWaitIdle(_device);
+        foreach (var l in _openLanes.ToArray()) l.Dispose();
         _dummy.Dispose();
         foreach (var p in _pipelines.Values) vkDestroyPipeline(_device, p, 0);
         foreach (var m in _modules) vkDestroyShaderModule(_device, m, 0);

@@ -38,95 +38,7 @@ public static class Stitching
 
         // ---------------- (a) perimeter-graph fill
         sw.Restart();
-        var Wt = new uint[n];
-        var label = new int[n];
-        var tileLabels = new int[tpr * tpr];
-        var labelBase = new int[tpr * tpr + 1];
-        var edgesIn = new Dictionary<(int, int), uint>[tpr * tpr];
-        // Labels: one per tile-edge cell; numbered per tile (tile-major), so
-        // the numbering does not depend on the processing order.
-        for (int t = 0; t < tpr * tpr; t++) labelBase[t + 1] = labelBase[t] + 4 * T - 4;
-        int labels = labelBase[^1];
-        var order = Enumerable.Range(0, tpr * tpr).OrderBy(t => (uint)(t * 2654435761u)).ToArray();   // any order
-        Parallel.ForEach(order, t =>
-        {
-            int tx = t % tpr, ty = t / tpr, ox = tx * T, oy = ty * T;
-            var pq = new PriorityQueue<int, ulong>();
-            var done = new bool[T * T];
-            int next = 0;
-            var dict = new Dictionary<(int, int), uint>();
-            for (int ly = 0; ly < T; ly++)
-                for (int lx = 0; lx < T; lx++)
-                {
-                    if (lx != 0 && ly != 0 && lx != T - 1 && ly != T - 1) continue;
-                    int i = (oy + ly) * w + ox + lx;
-                    done[ly * T + lx] = true;
-                    Wt[i] = hk[i];
-                    label[i] = labelBase[t] + next++;
-                    pq.Enqueue(ly * T + lx, ((ulong)hk[i] << 32) | (uint)i);
-                }
-            while (pq.TryDequeue(out int c, out _))
-            {
-                int cx = c % T, cy = c / T, ci = (oy + cy) * w + ox + cx;
-                for (int k = 0; k < 8; k++)
-                {
-                    int nx = cx + Dx[k], ny = cy + Dy[k];
-                    if (nx < 0 || ny < 0 || nx >= T || ny >= T) continue;
-                    int j = (oy + ny) * w + ox + nx;
-                    if (done[ny * T + nx])
-                    {
-                        if (label[j] != label[ci]) Spill(dict, label[ci], label[j], Math.Max(Wt[ci], Wt[j]));
-                        continue;
-                    }
-                    done[ny * T + nx] = true;
-                    Wt[j] = Math.Max(hk[j], Wt[ci]);
-                    label[j] = label[ci];
-                    pq.Enqueue(ny * T + nx, ((ulong)Wt[j] << 32) | (uint)j);
-                }
-            }
-            edgesIn[t] = dict;
-        });
-        // Graph: in-tile spill edges, cross-border edges between tile-edge
-        // cells (key max of the two heights), and map-edge cells to the ocean.
-        var adj = new Dictionary<(int, int), uint>();
-        foreach (var d in edgesIn) foreach (var (k, v) in d) Spill(adj, k.Item1, k.Item2, v);
-        int ocean = labels;
-        var oceanEdge = new Dictionary<int, uint>();
-        for (int i = 0; i < n; i++)
-        {
-            int x = i % w, y = i / w;
-            bool tileEdge = x % T == 0 || y % T == 0 || x % T == T - 1 || y % T == T - 1;
-            if (!tileEdge) continue;
-            if (x == 0 || y == 0 || x == w - 1 || y == w - 1)
-                oceanEdge[label[i]] = oceanEdge.TryGetValue(label[i], out var o) ? Math.Min(o, hk[i]) : hk[i];
-            for (int k = 0; k < 8; k++)
-            {
-                int nx = x + Dx[k], ny = y + Dy[k];
-                if (nx < 0 || ny < 0 || nx >= w || ny >= w) continue;
-                if (nx / T == x / T && ny / T == y / T) continue;
-                int j = ny * w + nx;
-                Spill(adj, label[i], label[j], Math.Max(hk[i], hk[j]));
-            }
-        }
-        var nb = new List<(int, uint)>[labels + 1];
-        for (int l = 0; l <= labels; l++) nb[l] = [];
-        foreach (var ((a, b), v) in adj) { nb[a].Add((b, v)); nb[b].Add((a, v)); }
-        foreach (var (l, v) in oceanEdge) { nb[l].Add((ocean, v)); nb[ocean].Add((l, v)); }
-        var level = new uint[labels + 1];
-        var fixedL = new bool[labels + 1];
-        var gq = new PriorityQueue<int, ulong>();
-        fixedL[ocean] = true;
-        foreach (var (l, v) in nb[ocean]) gq.Enqueue(l, ((ulong)v << 32) | (uint)l);
-        while (gq.TryDequeue(out int l, out ulong key))
-        {
-            if (fixedL[l]) continue;
-            fixedL[l] = true;
-            level[l] = (uint)(key >> 32);
-            foreach (var (o, v) in nb[l])
-                if (!fixedL[o]) gq.Enqueue(o, ((ulong)Math.Max(v, level[l]) << 32) | (uint)o);
-        }
-        var Wp = new uint[n];
-        Parallel.For(0, n, i => Wp[i] = Math.Max(Wt[i], level[label[i]]));
+        var Wp = PerimeterFill(hk, log2W, log2T, out int labels, out _);
         double aMs = sw.Elapsed.TotalMilliseconds;
         int sameW = 0;
         for (int i = 0; i < n; i++) if (Wp[i] == whole.W[i]) sameW++;
@@ -270,6 +182,115 @@ public static class Stitching
         sb.AppendLine($"| (b) per-tile accumulation + exit graph ({exits.Length} exit cells) vs whole-map drainage area | {sameA}/{n} identical | {bMs:F0} |");
         sb.AppendLine($"| (c) layer 1 = fill of a {C}² core with a {M}-cell margin from layer-0 chunks; {cpr * cpr} chunks requested row-major / reversed / random / from the middle | digests {(d1 == d2 && d2 == d3 && d3 == d4 ? "all equal" : "DIFFER")}: {d1}; equal to the whole-map W in {sameLayer}/{n} cells (a bounded margin cannot see every spill point) | {cMs:F0} |");
         return sb.ToString();
+    }
+
+    /// <summary>Phase times of <see cref="PerimeterFill"/> in milliseconds: per-tile
+    /// priority-floods, the perimeter graph (building and solving it), applying the levels.</summary>
+    public record struct FillTimes(double Tiles, double Graph, double Apply);
+
+    /// <summary>
+    /// (a) of <see cref="Run"/>: the fill of the whole map (W as height keys) from
+    /// per-tile fills joined through the perimeter graph (Barnes 2016).
+    /// </summary>
+    public static uint[] PerimeterFill(uint[] hk, int log2W, int log2T, out int labels, out FillTimes times)
+    {
+        int w = 1 << log2W, n = w * w, T = 1 << log2T, tpr = w / T;
+        var sw = Stopwatch.StartNew();
+        var tm = new FillTimes();
+        var Wt = new uint[n];
+        var label = new int[n];
+        var tileLabels = new int[tpr * tpr];
+        var labelBase = new int[tpr * tpr + 1];
+        var edgesIn = new Dictionary<(int, int), uint>[tpr * tpr];
+        // Labels: one per tile-edge cell; numbered per tile (tile-major), so
+        // the numbering does not depend on the processing order.
+        for (int t = 0; t < tpr * tpr; t++) labelBase[t + 1] = labelBase[t] + 4 * T - 4;
+        labels = labelBase[^1];
+        var order = Enumerable.Range(0, tpr * tpr).OrderBy(t => (uint)(t * 2654435761u)).ToArray();   // any order
+        Parallel.ForEach(order, t =>
+        {
+            int tx = t % tpr, ty = t / tpr, ox = tx * T, oy = ty * T;
+            var pq = new PriorityQueue<int, ulong>();
+            var done = new bool[T * T];
+            int next = 0;
+            var dict = new Dictionary<(int, int), uint>();
+            for (int ly = 0; ly < T; ly++)
+                for (int lx = 0; lx < T; lx++)
+                {
+                    if (lx != 0 && ly != 0 && lx != T - 1 && ly != T - 1) continue;
+                    int i = (oy + ly) * w + ox + lx;
+                    done[ly * T + lx] = true;
+                    Wt[i] = hk[i];
+                    label[i] = labelBase[t] + next++;
+                    pq.Enqueue(ly * T + lx, ((ulong)hk[i] << 32) | (uint)i);
+                }
+            while (pq.TryDequeue(out int c, out _))
+            {
+                int cx = c % T, cy = c / T, ci = (oy + cy) * w + ox + cx;
+                for (int k = 0; k < 8; k++)
+                {
+                    int nx = cx + Dx[k], ny = cy + Dy[k];
+                    if (nx < 0 || ny < 0 || nx >= T || ny >= T) continue;
+                    int j = (oy + ny) * w + ox + nx;
+                    if (done[ny * T + nx])
+                    {
+                        if (label[j] != label[ci]) Spill(dict, label[ci], label[j], Math.Max(Wt[ci], Wt[j]));
+                        continue;
+                    }
+                    done[ny * T + nx] = true;
+                    Wt[j] = Math.Max(hk[j], Wt[ci]);
+                    label[j] = label[ci];
+                    pq.Enqueue(ny * T + nx, ((ulong)Wt[j] << 32) | (uint)j);
+                }
+            }
+            edgesIn[t] = dict;
+        });
+        tm.Tiles = sw.Elapsed.TotalMilliseconds;
+        // Graph: in-tile spill edges, cross-border edges between tile-edge
+        // cells (key max of the two heights), and map-edge cells to the ocean.
+        var adj = new Dictionary<(int, int), uint>();
+        foreach (var d in edgesIn) foreach (var (k, v) in d) Spill(adj, k.Item1, k.Item2, v);
+        int ocean = labels;
+        var oceanEdge = new Dictionary<int, uint>();
+        for (int i = 0; i < n; i++)
+        {
+            int x = i % w, y = i / w;
+            bool tileEdge = x % T == 0 || y % T == 0 || x % T == T - 1 || y % T == T - 1;
+            if (!tileEdge) continue;
+            if (x == 0 || y == 0 || x == w - 1 || y == w - 1)
+                oceanEdge[label[i]] = oceanEdge.TryGetValue(label[i], out var o) ? Math.Min(o, hk[i]) : hk[i];
+            for (int k = 0; k < 8; k++)
+            {
+                int nx = x + Dx[k], ny = y + Dy[k];
+                if (nx < 0 || ny < 0 || nx >= w || ny >= w) continue;
+                if (nx / T == x / T && ny / T == y / T) continue;
+                int j = ny * w + nx;
+                Spill(adj, label[i], label[j], Math.Max(hk[i], hk[j]));
+            }
+        }
+        var nb = new List<(int, uint)>[labels + 1];
+        for (int l = 0; l <= labels; l++) nb[l] = [];
+        foreach (var ((a, b), v) in adj) { nb[a].Add((b, v)); nb[b].Add((a, v)); }
+        foreach (var (l, v) in oceanEdge) { nb[l].Add((ocean, v)); nb[ocean].Add((l, v)); }
+        var level = new uint[labels + 1];
+        var fixedL = new bool[labels + 1];
+        var gq = new PriorityQueue<int, ulong>();
+        fixedL[ocean] = true;
+        foreach (var (l, v) in nb[ocean]) gq.Enqueue(l, ((ulong)v << 32) | (uint)l);
+        while (gq.TryDequeue(out int l, out ulong key))
+        {
+            if (fixedL[l]) continue;
+            fixedL[l] = true;
+            level[l] = (uint)(key >> 32);
+            foreach (var (o, v) in nb[l])
+                if (!fixedL[o]) gq.Enqueue(o, ((ulong)Math.Max(v, level[l]) << 32) | (uint)o);
+        }
+        tm.Graph = sw.Elapsed.TotalMilliseconds - tm.Tiles;
+        var Wp = new uint[n];
+        Parallel.For(0, n, i => Wp[i] = Math.Max(Wt[i], level[label[i]]));
+        tm.Apply = sw.Elapsed.TotalMilliseconds - tm.Tiles - tm.Graph;
+        times = tm;
+        return Wp;
     }
 
     static void Spill(Dictionary<(int, int), uint> d, int a, int b, uint v)

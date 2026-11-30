@@ -1,3 +1,320 @@
+# Report, round 6 (2026-11-30): GPU ↔ CPU communication
+
+**Answer.** Moving data is cheap. Waiting for the GPU costs more than the bytes do.
+
+- **Bandwidth.** Copies between host memory and VRAM reach 24–27 GB/s
+  both ways on the RTX 3080 Ti, on any queue. On the AMD iGPU only the copy
+  engine (its transfer queue) reaches 24–29 GB/s; copies on its
+  graphics and compute queues reach 6.4–7.6 GB/s.
+- **Fixed cost.** One submission with a fence wait costs 48–73 µs on both
+  GPUs (99th percentile up to 0.8 ms on NVIDIA). So 4 MB moves end to end in
+  0.36–0.42 ms on the transfer queue, and 4 KB takes as long as 64 KB.
+- **The big cost is host waits.** A 4096² erosion step of this harness makes
+  94 host-waited submissions, one for each convergence check. 64 dependent
+  dispatches take 0.06–0.33 ms of GPU time in one command buffer, 2.0–3.4 ms
+  as 64 submissions chained by a timeline semaphore, and 4.2–5.6 ms with a
+  host wait after each.
+- **Stay resident.** Reading back heights and drainage area after every
+  4096² step adds 17 ms (NVIDIA) or 26 ms (AMD) per step. A 256² window
+  quantized on the GPU costs 0.1–0.3 ms. The bits are the same either way.
+- **Stitching.** If the region fits on the GPU, do not stitch: fill the
+  whole map there. On the RTX 3080 Ti that takes 47 ms, against 944 ms for the
+  CPU round trip, of which the transfers are 19 ms. On the AMD iGPU the CPU
+  round trip wins (0.79 s against 1.6 s). Both give identical W in every cell.
+- **Async compute.** A compute-only queue left the frame time of a 60 Hz
+  frame-like compute load unchanged, and did 0.2–0.7 s of background work
+  per second. With the GPU saturated it added up to 1 ms per frame on
+  NVIDIA and got little work done. A second queue of the graphics family is
+  time-sliced with the frame instead, and frames get up to twice as long or
+  stall behind the chunk. Queue priority 0 against 1 made no difference.
+  Real rendering was not measured; the stand-in load is compute.
+- **Memory.** The harness pipeline needs 148–192 bytes per cell in device
+  memory (an upper bound). That is 2.3–3.0 GB at 4096² and 0.58–0.75 GB at
+  2048².
+- **Point queries.** A GPU round trip costs 57–78 µs for 1 to 4096 points. A
+  lookup in a host copy costs 2–4 ns.
+
+Same machine and drivers as rounds 1–5 (NVIDIA 610.74, AMD 26.11.2), API
+1.4. GPU times come from timestamps. Host-side times are wall clock, median
+of repetitions. A series whose 90th percentile was more than twice its median
+was measured once more and is marked †. The RTX 3080 Ti copies were measured
+twice: in the first run several large-size wall values were out of line,
+while the host was busy with other work. The tables use the second run; both
+are in the raw output. Harness: `transfer` (`tools/BitExactCheck/Transfer.cs`,
+`shaders/transfer.slang`, the `GpuLane` queue wrapper in `src/BitExact/Vulkan/`).
+Raw output: `results/2026-11-30-round6-transfer.md`. The validation layer
+reported no messages (`round6-validation.md`).
+
+## R6.1 Memory and queues of the two devices
+
+| | RTX 3080 Ti | AMD iGPU |
+|---|---|---|
+| queue families | graphics+compute+transfer ×16, transfer ×2, compute+transfer ×8, three more transfer families | graphics+compute+transfer ×8, compute+transfer ×4, transfer ×1, two video families |
+| VRAM | 11.8 GiB device-local heap | 10.6 GiB device-local heap carved out of system RAM |
+| device-local + host-visible | the whole VRAM heap: **resizable BAR on** | the whole device-local heap (integrated GPU) |
+| host memory types | uncached (write-combined) and cached | uncached and cached |
+
+Names used below:
+
+- **D**: device-local memory.
+- **HV**: host-visible, uncached (write-combined) memory.
+- **HVC**: host-visible, cached memory.
+- **DV**: device-local, host-visible memory (BAR on NVIDIA).
+
+Buffers are created with concurrent sharing across the queue families used,
+so no ownership transfers are needed.
+
+## R6.2 Copies
+
+GPU time of one `vkCmdCopyBuffer`, from timestamps, in µs (median):
+
+| size | NV up (HV→D), any queue | NV down (D→HVC), any queue | AMD up, transfer queue | AMD up, main queue | AMD down, transfer queue | AMD down, main queue |
+|---|---|---|---|---|---|---|
+| 4 KB | 0.8–2.8 | 0.5–2.3 | 1.3 | 0.8 | 1.3 | 0.7 |
+| 64 KB | 3.3–4.8 | 2.0–3.8 | 2.9 | 2.0 | 2.9 | 2.0 |
+| 1 MB | 40–42 | 37–41 | 27 | 52 | 28 | 50 |
+| 4 MB | 157–160 | 155–161 | 124 | 204 | 158 | 199 |
+| 64 MB | 2,496–3,193 | 2,542–2,543 | 2,231 | 3,537 | 2,282 | 9,719 |
+| 256 MB | 9,988–11,166 | 10,164–11,118 | 9,360 | 41,709 | 11,263 | 41,703 |
+| GB/s at 256 MB | 24.0–26.9 | 24.1–26.4 | 28.7 | 6.4 | 23.8 | 6.4 |
+
+Within VRAM (D→D on the main queue): 398 GB/s on NVIDIA and 11.3 GB/s on AMD.
+On NVIDIA the transfer queue copies within VRAM at only 47 GB/s.
+
+Host side, memcpy in µs (wall clock):
+
+| size | NV into HV | NV out of HVC | NV out of HV (uncached) | NV into DV (BAR) | NV out of DV | AMD into DV | AMD out of DV |
+|---|---|---|---|---|---|---|---|
+| 64 KB | 1.9 | 1.0 | 185 | 2.9 | 1,105 | 2.2 | 214 |
+| 4 MB | 134 | 71 † | 15,569 | 184 | 82,684 | 135 | 16,343 |
+| 64 MB | 2,607 | 3,097 | – | 2,970 | – | 2,606 | – |
+
+Reading uncached memory runs at about 250 MB/s. Reading the BAR on NVIDIA
+runs at 20–50 MB/s. Writing either runs at memcpy speed (21–25 GB/s).
+
+End to end in µs (wall clock). An upload is memcpy into HV, then submit,
+copy and fence wait. A readback is submit, copy into HVC and fence wait,
+then memcpy out.
+
+| size | NV upload, transfer queue | NV upload, main | NV write into DV | NV readback, transfer queue | AMD upload, transfer queue | AMD upload, main | AMD readback, transfer queue | AMD readback, main |
+|---|---|---|---|---|---|---|---|---|
+| 4 KB | 48 | 76 † | 0.7 | 53 | 63 † | 75 † | 64 | 61 |
+| 256 KB | 77 | 82 | 12 | 72 | 71 | 91 | 85 | 82 |
+| 4 MB | 364 | 641 | 184 | 423 | 370 | 919 | 413 | 1,000 |
+| 64 MB | 5,216 | 5,644 | 3,026 | 5,449 | 6,424 | 12,867 | 6,563 | 14,695 |
+
+## R6.3 Fixed costs
+
+Wall clock per submission, µs, median / p99 over 500:
+
+| | RTX 3080 Ti | AMD iGPU |
+|---|---|---|
+| empty command buffer, submit + fence wait (main / transfer) | 59 / 442; 48 / 121 | 64 / 126; 55 / 84 |
+| one tiny dispatch, submit + fence wait | 71 / 750 | 60 / 114 |
+| the same with a timeline-semaphore host wait | 73 / 611 | 63 / 106 |
+| the harness `RunSequence` (descriptor set, submit, `vkQueueWaitIdle`) | 95 / 802 | 59 / 99 |
+
+64 dependent tiny dispatches, µs (median of 21):
+
+| how | NV wall | NV GPU span | AMD wall | AMD GPU span |
+|---|---|---|---|---|
+| one command buffer, a barrier between dispatches | 538 | 328 | 143 | 61 |
+| 64 submissions chained by a timeline semaphore, one host wait | 2,042 | 1,934 | 3,350 | 3,284 |
+| 64 submissions, a host wait after each | 5,640 | – | 4,242 | – |
+
+Hand-over: B starts after A ends. The gap is B's first timestamp minus A's
+last, µs. Comparing timestamps across queues assumes one time base; no gap
+was negative.
+
+| B on | NV, GPU wait | NV, host wait | AMD, GPU wait | AMD, host wait |
+|---|---|---|---|---|
+| same queue | 9 | 65 | 73 | 93 |
+| async compute | 53 | 65 | 65 | 81 |
+| transfer | 44 | 57 | 64 | 82 |
+| second graphics-family queue | 218 | 234 | 73 | 91 |
+
+A semaphore wait on the GPU saves the host round trip, but crossing queues
+costs 44–65 µs even then. Only work that stays on one queue and in one
+command buffer avoids the fixed cost.
+
+## R6.4 Copies at the same time as compute
+
+A 256 MB upload on another queue, while the main queue runs about 20 ms of
+ALU-bound (`x_spin`) or memory-bound (`x_touch`) compute. Times in ms; span
+is the last end minus the first start over both queues.
+
+| device | load | copy on | load alone | copy alone | span together | serial on one queue | saved |
+|---|---|---|---|---|---|---|---|
+| NV | ALU | transfer | 14.0 | 10.0 | 13.5 | 23.8 | 43% |
+| NV | memory | transfer | 12.7 | 10.0 | 12.3 | 22.9 | 46% |
+| NV | ALU / memory | async compute | 13.2 / 11.5 | 10.9 / 11.0 | 23.1 / 22.1 | 23.3 / 23.0 | 1–4% |
+| NV | ALU / memory | second graphics-family queue | 12.9 / 11.9 | 10.9 / 11.4 | 27.6 / 27.5 | 24.8 / 22.7 | −11 / −21% |
+| AMD | ALU | transfer | 19.9 | 8.6 | 19.9 | 61.0 | 67% |
+| AMD | memory | transfer | 18.0 | 8.3 | 23.9 | 60.3 | 60% |
+| AMD | ALU / memory | async compute | 19.9 / 18.2 | 40.9 / 40.0 | 50.0 / 53.4 | 60.1 / 56.5 | 17 / 6% |
+
+Only the transfer queue (the copy engine) overlaps copies with compute.
+Copies on a compute queue run on the shader cores and take turns with the
+kernel. Copies on a second graphics-family queue are slower than doing both
+on one queue.
+
+## R6.5 A frame-like load with background compute
+
+Each frame is about 4 ms of compute on the main queue (3 ms ALU, 1 ms
+memory), one submission, two frames in flight, 150 frames. Frames go back to
+back (the GPU is never idle) or one every 16.7 ms (60 Hz). Background
+chunks are memory-bound, about 2 ms or 10 ms each, three in flight, on
+another queue. As an alternative, one chunk is recorded into every frame's
+submission. Frame time is from the frame's first to its last timestamp, ms.
+Background work is chunks completed × chunk time alone, ms per second.
+
+| device | pacing | background | frame median / p95 | background work |
+|---|---|---|---|---|
+| NV | 60 Hz | none | 4.9 / 7.3 | – |
+| NV | 60 Hz | 2 ms chunks, async compute | 4.7 / 5.9 | 360 |
+| NV | 60 Hz | 10 ms chunks, async compute | 4.6 / 6.1 | 683 |
+| NV | 60 Hz | 2 / 10 ms chunks, second graphics-family queue | 8.3 / 12.0; 10.2 / 11.2 | 354; 584 |
+| NV | 60 Hz | 2 ms chunk in every frame | 8.5 / 11.3 | 119 |
+| NV | back to back | none | 4.2 / 5.3 | – |
+| NV | back to back | 2 / 10 ms chunks, async compute | 5.1 / 5.9; 5.3 / 6.1 | 23; 38 |
+| NV | back to back | 2 / 10 ms chunks, second graphics-family queue | 9.4 / 10.6; 9.7 / 10.9 | 322; 362 |
+| AMD | 60 Hz | none | 8.4 / 8.7 | – |
+| AMD | 60 Hz | 2 / 10 ms chunks, async compute | 8.3 / 8.6; 8.4 / 8.7 | 217; 572 |
+| AMD | 60 Hz | 2 / 10 ms chunks, second graphics-family queue | 7.9 / 23.0; 7.8 / 26.8 (max 36) | 213; 648 |
+| AMD | 60 Hz | 2 ms chunk in every frame | 15.9 / 18.9 | 119 |
+| AMD | back to back | 2 / 10 ms chunks, async compute | 8.2 / 8.8; 8.3 / 8.5 | 16; 48 |
+
+The same cases with the background queue at priority 0 (main queue 1) gave
+the same numbers within noise (raw output).
+
+Reading:
+
+- **Async compute.** A compute-only queue fills the GPU's idle time. At
+  60 Hz the frame time did not change. When the frame load keeps the GPU
+  busy, the main queue wins: the background gets 16–48 ms of work per s,
+  and NVIDIA frames grow by up to 1 ms.
+- **Second graphics-family queue.** It shares the hardware queue with the
+  frame. On NVIDIA frames get twice as long. On AMD the median is unchanged,
+  but frames wait behind whole chunks (p95 equal to the chunk length).
+- **Chunk in the frame.** Recording the chunk into the frame adds its time
+  to the frame. On AMD the 2 ms chunk added 5–7.5 ms; this was not
+  investigated.
+- **Not measured.** Rasterization, the render pipeline's own async work,
+  and contention for display. The frame here is compute; the game has to
+  measure its own frames.
+
+## R6.6 Resident pipeline or readback after every step
+
+The run is 3 erosion steps on 4096²: basin-merging fill, BFS flat distances,
+receivers, drainage area and the implicit solve. Heights and area stay on the
+GPU.
+
+| mode | NV wall ms | NV GPU ms | NV readback ms | AMD wall ms | AMD GPU ms | AMD readback ms |
+|---|---|---|---|---|---|---|
+| resident, a 256² 16-bit window read once at the end | 671 | 327 | 0.2 | 8,850 | 8,265 | 0.3 |
+| resident, the window read after every step | 659 | 328 | 0.6 | 9,358 | 8,534 | 0.8 |
+| heights and area (2 × 64 MB) read after every step | 678 | 329 | 51 | 10,014 | 8,740 | 79 |
+
+Final heights are identical in all modes. Every step made 93–94 host-waited
+submissions: the convergence checks of the fill, the flat distances, the
+pointer jumping and the erosion solve read a flag on the host. On NVIDIA the
+wall time is twice the GPU time. That gap is mostly those waits, plus building
+the map and two full reads at the end.
+
+## R6.7 Stitching: on the GPU or a CPU round trip
+
+The 4096² fill (W) was computed two ways:
+
+- **(a)** Basin merging on the whole map on the GPU.
+- **(b)** A CPU round trip: read the height keys back, run the R5b.3
+  perimeter-graph fill on the CPU (256² tiles, 16 threads, 261,120 labels),
+  then upload W.
+
+| | (a) GPU ms | (b) readback | (b) CPU: tiles / graph / apply | (b) upload | (b) end to end | W equal |
+|---|---|---|---|---|---|---|
+| RTX 3080 Ti | 47 | 13 | 432 / 441 / 32 | 5 | 944 | all cells |
+| AMD iGPU | 1,594 | 10 | 309 / 483 / 22 | 6 | 787 | all cells |
+
+The transfers are 2% of the round trip. A perimeter-only hybrid, with
+per-tile fills on the GPU and the graph on the CPU, would move 1 MB down and
+1 MB up, about 0.3 ms (R6.2). It was not built: the whole-map GPU fill is
+already 20× faster than the CPU round trip on the RTX 3080 Ti, and needs no
+stitching while the region is resident.
+
+## R6.8 Device memory per cell
+
+Peak device-local bytes the harness allocates for one run, divided by the
+number of cells. The harness keeps every temporary of a run alive, so these
+are upper bounds for the same algorithms:
+
+| run | B/cell | 2048² | 4096² |
+|---|---|---|---|
+| depression pipeline (basin merging, BFS flats, labels, receivers, outlets, catchments, area) | 160 | 640 MB | 2.5 GB |
+| erosion step (routing + implicit solve) | 148 | 592 MB | 2.3 GB |
+| erosion step with sediment (8 Jacobi rounds) | 192 | 768 MB | 3.0 GB |
+
+Largest power-of-two side that fits (the kernels need a power of two):
+
+| budget | 148–192 B/cell |
+|---|---|
+| 1 GB | 2048 |
+| 1.5 GB | 2048 |
+| 2 GB | 2048 |
+| 3 GB | 4096 only without sediment (4096² with sediment needs exactly 3.0 GB) |
+| 4, 6, 8 GB | 4096 |
+
+## R6.9 Point queries
+
+Heights at K random cells of the 4096² map, µs (wall clock, median of 200).
+The GPU path writes K indices into mapped memory, runs one dispatch, waits on
+the fence and reads K results.
+
+| K | NV GPU round trip | AMD GPU round trip | GPU result = host copy |
+|---|---|---|---|
+| 1 | 57 | 63 | yes |
+| 64 | 57 | 63 | yes |
+| 4096 | 71 | 78 | yes |
+
+A lookup in a host copy, from one thread at random cells:
+
+| host copy | NV | AMD |
+|---|---|---|
+| 16-bit (32 MB) | 3.5 ns | 2.3 ns |
+| 32-bit (64 MB) | 4.2 ns | 3.8 ns |
+
+That is four orders of magnitude cheaper than one GPU round trip. The GPU
+path pays off only for large batches, or for data that is not on the host.
+
+## Recommendations for an application
+
+1. **Keep intermediates resident.** Read back only final quantities, once.
+   Read into host-visible cached memory, through the transfer queue where
+   there is one. Never read device-local host-visible (BAR) or uncached
+   memory from the CPU.
+2. **Avoid host waits inside a pipeline.** Replace host-read convergence
+   flags with GPU-side decisions: fixed iteration counts, or indirect
+   dispatches whose group count a kernel sets to zero when nothing is left.
+   Record a whole step into one command buffer. The bits do not change,
+   because the result is the fixed point, not the schedule.
+3. **Use async compute for large background jobs.** A compute-only queue
+   fills idle GPU time without stretching frames, if the device has one.
+   Never use a second queue of the graphics family for that. Recording into
+   the frame's own submission costs exactly the chunk's time, so keep chunks
+   small (≤ 1–2 ms).
+4. **Uploads and readbacks bigger than about 1 MB go on the transfer
+   queue.** It overlaps with compute. On the AMD iGPU it is also 4× faster.
+5. **Do not stitch a region that fits on the GPU.** Fill it whole. Stitching
+   by perimeter graphs is for regions that are not resident at once. Its
+   transfers are small, and its cost is the per-tile work.
+6. **Point queries: use a host copy.** Read the final 16-bit or 32-bit
+   heights back once, 32–64 MB at 4096². Use GPU queries only in batches of
+   thousands.
+7. **Budget 150–190 B/cell** with this harness. A 1–1.5 GB terrain budget
+   then holds a 2048² region, not 4096², unless temporaries are reused.
+
+---
+
+
 # Report, round 5, second half (2026-11-30)
 
 **Answer.** Three terrain additions, all bit-identical across devices and to
