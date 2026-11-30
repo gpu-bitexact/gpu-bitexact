@@ -108,7 +108,8 @@ public static class IsaScan
             ulong module = dev.LoadModule(bytes);
             foreach (var e in EntryPoints(bytes))
             {
-                string? isa = dev.Disassembly(dev.InspectionPipeline(module, e, Bindings(bytes)));
+                ulong ip = dev.InspectionPipeline(module, e, Bindings(bytes));
+                string? isa = dev.Disassembly(ip) ?? dev.ExecutableInfo(ip);
                 if (isa is null) { sb.AppendLine($"| {Path.GetFileName(f)} | {e} | no ISA | |"); continue; }
                 if (dumpDir is not null)
                 {

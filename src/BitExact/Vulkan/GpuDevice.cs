@@ -341,11 +341,18 @@ public sealed unsafe partial class GpuDevice : IDisposable
         new Span<byte>(f2, 512).Clear(); new Span<byte>(f12, 512).Clear(); new Span<byte>(ffma, 64).Clear();
         nint fmaName = Marshal.StringToHGlobalAnsi("VK_KHR_shader_fma");
         nint infoName = Marshal.StringToHGlobalAnsi("VK_AMD_shader_info");
-        nint* extNames = stackalloc nint[2];
+        nint execName = Marshal.StringToHGlobalAnsi("VK_KHR_pipeline_executable_properties");
+        nint* extNames = stackalloc nint[3];
         uint extCount = 0;
         if (options.ShaderFma) extNames[extCount++] = fmaName;
         _hasShaderInfo = options.ShaderInfo && info.Extensions.Contains("VK_AMD_shader_info");
         if (_hasShaderInfo) extNames[extCount++] = infoName;
+        // VK_KHR_pipeline_executable_properties: the driver's statistics and
+        // internal representations (NVIDIA has no VK_AMD_shader_info).
+        _hasExecInfo = options.ShaderInfo && info.Extensions.Contains("VK_KHR_pipeline_executable_properties");
+        if (_hasExecInfo) extNames[extCount++] = execName;
+        byte* fpe = stackalloc byte[24];
+        new Span<byte>(fpe, 24).Clear();
         dci.enabledExtensionCount = extCount;
         dci.ppEnabledExtensionNames = (nint)extNames;
         if (options.Int64Atomics || options.ShaderFma || options.Lanes)
@@ -370,9 +377,16 @@ public sealed unsafe partial class GpuDevice : IDisposable
             }
             dci.pNext = (nint)f2;
         }
+        if (_hasExecInfo)
+        {
+            *(uint*)fpe = 1000269000u;                  // VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR
+            *(nint*)(fpe + 8) = dci.pNext;
+            *(uint*)(fpe + 16) = 1;                      // pipelineExecutableInfo
+            dci.pNext = (nint)fpe;
+        }
         nint dev;
         try { Check(vkCreateDevice(pd, &dci, 0, &dev), "vkCreateDevice"); }
-        finally { Marshal.FreeHGlobal(fmaName); Marshal.FreeHGlobal(infoName); }
+        finally { Marshal.FreeHGlobal(fmaName); Marshal.FreeHGlobal(infoName); Marshal.FreeHGlobal(execName); }
         _device = dev;
         nint queue;
         vkGetDeviceQueue(_device, _family, 0, &queue);
@@ -538,7 +552,121 @@ public sealed unsafe partial class GpuDevice : IDisposable
         return module;
     }
 
-    bool _hasShaderInfo;
+    bool _hasShaderInfo, _hasExecInfo;
+
+    T Fn<T>(string name) where T : unmanaged
+    {
+        nint n = Marshal.StringToHGlobalAnsi(name);
+        try { nint p = vkGetDeviceProcAddr(_device, n); return *(T*)&p; }
+        finally { Marshal.FreeHGlobal(n); }
+    }
+
+    static string Fixed(byte* p, int max)
+    {
+        int n = 0;
+        while (n < max && p[n] != 0) n++;
+        return System.Text.Encoding.UTF8.GetString(p, n);
+    }
+
+    /// <summary>
+    /// VK_KHR_pipeline_executable_properties for a pipeline made by
+    /// <see cref="InspectionPipeline"/> on a device opened with
+    /// <see cref="DeviceOptions.ShaderInfo"/>: per executable its statistics
+    /// (registers, instructions, spills where the driver reports them) and the
+    /// text internal representations. Null if not available.
+    /// </summary>
+    public string? ExecutableInfo(ulong pipeline)
+    {
+        if (!_hasExecInfo) return null;
+        var getProps = Fn<nint>("vkGetPipelineExecutablePropertiesKHR");
+        var getStats = Fn<nint>("vkGetPipelineExecutableStatisticsKHR");
+        var getReps = Fn<nint>("vkGetPipelineExecutableInternalRepresentationsKHR");
+        if (getProps == 0 || getStats == 0) return null;
+        var fProps = (delegate* unmanaged<nint, byte*, uint*, byte*, int>)getProps;
+        var fStats = (delegate* unmanaged<nint, byte*, uint*, byte*, int>)getStats;
+        var fReps = (delegate* unmanaged<nint, byte*, uint*, byte*, int>)getReps;
+        var sb = new System.Text.StringBuilder();
+        byte* pinfo = stackalloc byte[24];
+        new Span<byte>(pinfo, 24).Clear();
+        *(uint*)pinfo = 1000269001u; *(ulong*)(pinfo + 16) = pipeline;     // VkPipelineInfoKHR
+        uint count = 0;
+        if (fProps(_device, pinfo, &count, null) != 0 || count == 0) return null;
+        byte* einfo = stackalloc byte[32];
+        const int PS = 536;
+        var props = new byte[PS * count];
+        fixed (byte* pp = props)
+        {
+            for (int i = 0; i < count; i++) *(uint*)(pp + PS * i) = 1000269002u;
+            if (fProps(_device, pinfo, &count, pp) != 0) return null;
+            for (uint e = 0; e < count; e++)
+            {
+                byte* x = pp + PS * e;
+                sb.AppendLine($"## executable {e}: {Fixed(x + 20, 256)} ({Fixed(x + 276, 256)}), subgroup size {*(uint*)(x + 532)}");
+                new Span<byte>(einfo, 32).Clear();
+                *(uint*)einfo = 1000269003u; *(ulong*)(einfo + 16) = pipeline; *(uint*)(einfo + 24) = e;
+                uint ns = 0;
+                if (fStats(_device, einfo, &ns, null) == 0 && ns > 0)
+                {
+                    const int SS = 544;
+                    var st = new byte[SS * ns];
+                    fixed (byte* sp = st)
+                    {
+                        for (int i = 0; i < ns; i++) *(uint*)(sp + SS * i) = 1000269004u;
+                        if (fStats(_device, einfo, &ns, sp) == 0)
+                            for (int i = 0; i < ns; i++)
+                            {
+                                byte* s = sp + SS * i;
+                                uint fmt = *(uint*)(s + 528);
+                                string v = fmt switch
+                                {
+                                    0 => (*(uint*)(s + 536) != 0).ToString(),
+                                    1 => (*(long*)(s + 536)).ToString(),
+                                    2 => (*(ulong*)(s + 536)).ToString(),
+                                    _ => (*(double*)(s + 536)).ToString("G6"),
+                                };
+                                sb.AppendLine($"stat {Fixed(s + 16, 256)} = {v}");
+                            }
+                    }
+                }
+                uint nr = 0;
+                if (getReps != 0 && fReps(_device, einfo, &nr, null) == 0 && nr > 0)
+                {
+                    const int RS = 552;
+                    var rp = new byte[RS * nr];
+                    fixed (byte* r = rp)
+                    {
+                        for (int i = 0; i < nr; i++) *(uint*)(r + RS * i) = 1000269005u;
+                        if (fReps(_device, einfo, &nr, r) == 0)
+                        {
+                            var bufs = new byte[nr][];
+                            var handles = new System.Runtime.InteropServices.GCHandle[nr];
+                            for (int i = 0; i < nr; i++)
+                            {
+                                ulong size = *(ulong*)(r + RS * i + 536);
+                                bufs[i] = new byte[Math.Max(size, 1)];
+                                handles[i] = System.Runtime.InteropServices.GCHandle.Alloc(bufs[i], System.Runtime.InteropServices.GCHandleType.Pinned);
+                                *(nint*)(r + RS * i + 544) = handles[i].AddrOfPinnedObject();
+                            }
+                            try
+                            {
+                                fReps(_device, einfo, &nr, r);
+                                for (int i = 0; i < nr; i++)
+                                    {
+                                        byte* q = r + RS * i;
+                                        bool text = *(uint*)(q + 528) != 0;
+                                        ulong size = *(ulong*)(q + 536);
+                                        sb.AppendLine($"### representation {Fixed(q + 16, 256)} ({Fixed(q + 272, 256)}), {size} bytes{(text ? "" : ", binary")}");
+                                        if (text) sb.AppendLine(System.Text.Encoding.UTF8.GetString(bufs[i], 0, (int)Math.Min(size, (ulong)bufs[i].Length)).TrimEnd('\0'));
+                                    }
+                            }
+                            finally { foreach (var h in handles) h.Free(); }
+                        }
+                    }
+                }
+            }
+        }
+        return sb.ToString();
+    }
 
     /// <summary>The driver's disassembly of a compute pipeline (VK_AMD_shader_info,
     /// VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD), or null if the device was not opened
@@ -607,6 +735,7 @@ public sealed unsafe partial class GpuDevice : IDisposable
                 sType = ST_COMPUTE_PIPELINE_CREATE_INFO,
                 stage = new VkPipelineShaderStageCreateInfo { sType = ST_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = SHADER_STAGE_COMPUTE, module = module, pName = name },
                 layout = pl, basePipelineIndex = -1,
+                flags = _hasExecInfo ? 0xC0u : 0u,   // capture statistics and internal representations
             };
             ulong pipe;
             Check(vkCreateComputePipelines(_device, 0, 1, &cpci, 0, &pipe), $"vkCreateComputePipelines({entry})");
