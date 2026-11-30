@@ -97,6 +97,7 @@ switch (cmd)
         break;
     case "transfer": TransferCmd(); break;
     case "cppfixture": CppFixture(); break;
+    case "basinlib": BasinLibCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
@@ -234,6 +235,19 @@ void CppFixture()
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
     File.WriteAllText(path, sb.ToString().ReplaceLineEndings("\n"));
     Out($"wrote {path}");
+}
+
+// slang/bx_basins.slang: GPU kernels vs the Slang CPU library vs the C# references.
+void BasinLibCmd()
+{
+    string dll = opts.GetValueOrDefault("dll", Path.Combine(Shaders.Dir, OperatingSystem.IsWindows() ? "bx_basins_cpu.clang.dll" : "bx_basins_cpu.clang.so"));
+    var sizes = opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse).ToArray();
+    Out("## Library module bx_basins: GPU, CPU library, C# reference");
+    Out();
+    using var ctx = new VkContext(apis[^1], validation);
+    var devs = DeviceIndices(ctx).Where(i => ctx.Devices[i].DeviceType != "cpu").Select(i => ctx.Open(i, new DeviceOptions(Int64Atomics: true))).ToList();
+    try { Out(BasinLib.Run(dll, sizes, () => devs, Console.WriteLine)); }
+    finally { foreach (var d in devs) d.Dispose(); }
 }
 
 void TransferCmd()

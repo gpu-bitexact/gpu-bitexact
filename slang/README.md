@@ -2,8 +2,9 @@
 
 Pure Slang modules for compute shaders that must give **the same bits on
 every Vulkan device and on the CPU**. No resources, bindings, entry points or
-host code: copy this directory into your shader tree (or reference the
-repository as a git submodule) and add it to the include path.
+host code, except in one ready-to-compile kernel file, `bx_basins_kernels.slang`.
+Copy this directory into your shader tree (or reference the repository as a
+git submodule) and add it to the include path.
 
 ```
 slangc my.slang -I path/to/slang -target spirv -fvk-use-entrypoint-name -fp-mode precise -o my.spv
@@ -22,6 +23,12 @@ WebGPU/WGSL, GLSL, Metal or D3D.
 | `bx_detmath` | `det` tier, deterministic but not correctly rounded (≤ 3 ulp): `detRcp`, `detDiv`, `detSqrt`, `detRsqrt` |
 | `bx_terrain` | per-cell operators of the depression / flat / drainage pipeline, order-preserving height keys `hkey` / `unkey` |
 | `bx_probe` | `kProbe`, the body of the device self-test kernel |
+| `bx_basins` | depression filling by basin merging (Borůvka), lake spill tree (minimum spanning tree of the basin graph, its orientation from the ocean, the Kruskal tree of nested depressions), equal-W components, flat distances by breadth-first search; per-element operators generic over a storage interface `IWords`, plus serial drivers for one thread (the CPU path) |
+| `bx_basins_cpu` | `CpuWords`, the pointer view of `IWords`, for `slangc -target cpp` / `sharedlib` builds only |
+| `bx_basins_kernels` | ready-to-compile GPU kernels for `bx_basins` (the one file here that declares bindings, see below) |
+
+`VERSION` holds the version of this directory (0.6.0: `bx_basins` added).
+Replace the directory as a whole.
 
 Defines (all optional):
 
@@ -43,3 +50,86 @@ from the same source: `slangc -target cpp` (or `sharedlib`) with
 
 License: MIT (`LICENSE` in this directory). Coefficients and methods borrowed from fdlibm and Cephes, no code
 copied: `THIRD-PARTY-NOTICES.md` in this directory (keep it when copying the directory).
+
+## bx_basins
+
+Integer-only, so every device and the CPU give the same bits. Every
+operator computes a unique fixed point or a unique tree, so the result does
+not depend on the schedule. One GPU thread per element and a serial loop on
+one CPU thread give the same bits.
+
+**Storage.** Every operator takes its arrays as `IWords` views: 32-bit words
+by index, atomics, `at(offset)`. GPU code passes `GpuWords(buffer)`, a
+`RWByteAddressBuffer` view. CPU code passes `CpuWords(pointer)` from
+`bx_basins_cpu`. `BxGrid(log2W)` describes the 2^log2W square map.
+`count` = 4^log2W cells and N = count + 1 node ids, where id `count` is the
+ocean O.
+
+**CPU path.** The serial drivers run everything on one thread, in the same
+phase order as the GPU:
+
+- `bxFillBasinsSerial`: W keys; or, in raw mode, the spill-tree edges.
+- `bxComponentsSerial`: equal-W labels.
+- `bxFlatDistSerial`: flat distances.
+- `bxSpillTreeSerial`: orientation from O and the nested-depression tree,
+  from the edge list.
+
+Scratch sizes come from `bx...ScratchWords`; the output layout is described
+above `bxSpillTreeSerial`. Compile with `slangc -target cpp -fp-mode precise`
+and `import bx_basins_cpu` (example in `bx_basins_cpu.slang`).
+
+**GPU path.** Compile `bx_basins_kernels.slang` with `-fp-mode precise`.
+
+- Bindings: set 0, bindings 0–3 are byte-address buffers b0–b3.
+- Push constants: `count, mode, seed, log2W` (16 bytes).
+- Workgroups have 256 threads.
+- The device needs `shaderInt64` and `shaderBufferInt64Atomics`.
+- `ctl` is a small host-visible buffer. A kernel sets its word 3 to 1 when
+  something changed; the host clears it before each batch.
+- `[n]` dispatches count threads and `[N]` dispatches count + 1.
+
+Put a full compute barrier between dispatches. The host loop is the one of
+`bxFillBasinsSerial`. Below, *repeat* means: clear ctl, dispatch one or more
+passes (swapping the two buffers each pass), and stop when ctl[3] stays 0.
+
+1. **Receivers:** `bn_rcv` [n] (b0 = h keys, b1 = rA). Then repeat
+   `bn_jump_self` [n] (rA → rB, b3 = ctl) to get the roots.
+2. **Labels:** `bn_label` [N] (b0 = roots, b1 = basin (n words), b2 = state
+   (2N)). Raw mode only: set the edge-list count (mst word 0) to 0.
+3. **Round loop:** clear ctl, then:
+   - `bn_cache` [N] (basin, state → b2 = cache (2n), b3 = slots (2N));
+   - `bn_edges` [n] (h keys, cache → slots; `mode` bit 0 selects the raw
+     saddle keys);
+   - `bn_hook` [N] (slots, cache → b2 = hook (3N), b3 = ctl).
+
+   If ctl[3] = 0, stop: there is no round left. Otherwise:
+   - `bn_mutual` [N] (hook → b1 = parent (2N); in raw mode b2 = edge list:
+     count at word 0, (edge index, key) pairs from word 4, 4 + 2N words);
+   - repeat `bn_jump` [N] (parent ↔ a second 2N buffer, b3 = ctl);
+   - `bn_update` [N] (b0 = the last jump output, b1 = state);
+   - start the next round.
+4. **Final, fill mode:** `bn_final` [n] (h keys, basin, state → b3 = W keys).
+5. **Components:** `cc_init` [n] (b1 = P). Then repeat this round:
+   - `bn_copy` [n] (P → Q);
+   - `cc_hook` [n] (W, P, Q, ctl);
+   - `cc_jump` [n] (Q → P, ctl).
+6. **Flat distances:** set frontier A's word 0 to 0 (`bn_fill` with count 1,
+   seed 0), then `fd_init` [n] (W → dist, frontier A). Per level L:
+   - `fd_args` [1] (b1 = next frontier, b2 = current frontier, b3 = indirect
+     args);
+   - `fd_expand`, indirect, seed = L (W, dist, current → next);
+   - swap the frontiers.
+
+   Record many levels per submission, end it with one more `fd_args`, and
+   stop when args word 0 is 0. Frontiers are count + 4 words.
+7. **Spill tree:** run steps 1–3 in raw mode (the M − 1 edges, unordered).
+   Read the basin buffer and the edge list back. Run `bxSpillTreeSerial` on
+   one CPU thread (the CPU build of this module). It sorts the edges, orients
+   them from O and builds the nested tree. The edge set is unique, so the
+   result is too.
+
+The repository checks all of this three ways: GPU kernels, this module
+compiled for the CPU, and independent C# algorithms (priority-flood, BFS,
+and a Kruskal over all cross-basin cell pairs). That check is
+`tools/BitExactCheck basinlib`; its results are in
+`results/2026-11-30-round6-basinlib.md`.

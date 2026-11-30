@@ -125,8 +125,9 @@ The exit code is 0 if at least one hardware device passed. Options:
 
 1. **Copy** [`slang/`](slang) into your shader tree, or add this repository as
    a git submodule. Then `import` what you need: `bx_hash`, `bx_noise`,
-   `bx_softmath`, `bx_detmath`, `bx_terrain`, `bx_probe`. It is pure Slang
-   with no bindings or host code; [slang/README.md](slang/README.md) lists the
+   `bx_softmath`, `bx_detmath`, `bx_terrain`, `bx_probe`, `bx_basins`. It is
+   pure Slang with no bindings or host code (except the ready-to-compile
+   kernel file `bx_basins_kernels.slang`); [slang/README.md](slang/README.md) lists the
    modules and the optional defines.
 2. **Compile with `slangc -fp-mode precise`.** This puts NoContraction on
    every float operation, including those in imported modules.
@@ -275,7 +276,7 @@ and read them out. The communication costs below were measured on both GPUs
 
 | path | what |
 |---|---|
-| [`slang/`](slang) | **the library**: `bx_hash`, `bx_noise`, `bx_softmath` (`cr` tier, correctly rounded), `bx_detmath` (`det` tier, ≤ 3 ulp from `+ − ×` only), `bx_terrain` (per-cell terrain operators), `bx_probe` (self-test kernel) |
+| [`slang/`](slang) | **the library**: `bx_hash`, `bx_noise`, `bx_softmath` (`cr` tier, correctly rounded), `bx_detmath` (`det` tier, ≤ 3 ulp from `+ − ×` only), `bx_terrain` (per-cell terrain operators), `bx_probe` (self-test kernel), `bx_basins` (basin merging, lake spill tree, equal-W components, BFS flat distances; GPU kernels in `bx_basins_kernels`, CPU path in the same Slang) |
 | `shaders/` | kernels of the harness: primitives (reduction, scan, radix sort, flow accumulation), terrain (fill, lakes, chunks, erosion), basins (basin merging, spill tree, flat distances, sediment), transfer (communication loads), audit samples, CPU export |
 | `src/BitExact/` | C# reference (`Cpu/`), minimal Vulkan runner (`Vulkan/`, with `GpuLane` for several queues, fences and timeline semaphores), `DeviceProbe`, `SpirvAudit` |
 | `tools/SelfTest/` | per-device verdict and summary |

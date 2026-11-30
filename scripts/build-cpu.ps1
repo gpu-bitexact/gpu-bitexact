@@ -56,3 +56,21 @@ if ($Clang) {
 } else {
     Write-Host 'clang++ not found; skipped the clang build'
 }
+
+# CPU library of slang/bx_basins.slang (serial drivers; integer-only, so any
+# C++ compiler gives the same bits): shaders/bin/bx_basins_cpu.cpp and, with
+# clang++, bx_basins_cpu.clang.dll / .so.
+$bsrc = Join-Path $root 'shaders/cpu/bxb_exports.slang'
+$bcpp = Join-Path $out 'bx_basins_cpu.cpp'
+& $Slangc $bsrc -I $slib -target cpp -fp-mode precise -o $bcpp
+if ($LASTEXITCODE -ne 0) { throw 'slangc (bx_basins_cpu) failed' }
+Write-Host "built shaders/bin/bx_basins_cpu.cpp"
+if ($Clang) {
+    $defs = @('-DHAVE_WCSNLEN_S', '-DHAVE_STRNLEN_S', '-DHAVE_SPRINTF_S', '-DHAVE_SWPRINTF_S')
+    $static = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '-static' } else { '-fPIC' }
+    $ext = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'dll' } else { 'so' }
+    $env:TMP = $work; $env:TEMP = $work
+    & $Clang -std=c++17 -O2 -ffp-contract=off $defs -shared $static -o (Join-Path $out "bx_basins_cpu.clang.$ext") $bcpp 2>&1 | Where-Object { $_ -match 'error' }
+    if ($LASTEXITCODE -ne 0) { throw 'clang++ build of bx_basins_cpu failed' }
+    Write-Host "built shaders/bin/bx_basins_cpu.clang.$ext"
+}
