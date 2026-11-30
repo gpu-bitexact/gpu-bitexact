@@ -14,7 +14,7 @@ namespace BitExactCheck;
 /// <c>--groups x[,y,z]</c>, <c>--expect binding:offset:file</c> (word compare),
 /// <c>--dump binding:file</c> (write the buffer after the dispatch, also after a failure; repeatable with ';'),
 /// <c>--watch binding:word</c> (print the word whenever it changes during the dispatch),
-/// <c>--timeout-ms</c>, <c>--expect-device name-substring</c>.
+/// <c>--timeout-ms</c>, <c>--expect-device name-substring</c>, <c>--repeat n</c>.
 /// </remarks>
 public static class SpvRun
 {
@@ -67,10 +67,20 @@ public static class SpvRun
                     if (v != last) { log($"    {wsw.Elapsed.TotalMilliseconds,9:F1} ms: word {wi} = {v}"); last = v; }
                 };
             }
-            try { us = dev.DispatchInspection(pipe, buffers, push, g[0], g.Length > 1 ? g[1] : 1, g.Length > 2 ? g[2] : 1, timeout, watch); status = "ok"; }
-            catch (Exception ex) { status = ex.Message; }
-            double wallMs = sw.Elapsed.TotalMilliseconds;
-            log($"  dispatch: {status}, GPU {us:F1} µs, wall {wallMs:F1} ms");
+            // --repeat n: dispatch n times with the same buffers (some implementations, such as
+            // lavapipe, compile the shader at the first dispatch, not at pipeline creation).
+            int repeat = int.Parse(opts.GetValueOrDefault("repeat", "1"));
+            double wallMs = 0;
+            status = "";
+            for (int r = 0; r < repeat; r++)
+            {
+                sw.Restart();
+                try { us = dev.DispatchInspection(pipe, buffers, push, g[0], g.Length > 1 ? g[1] : 1, g.Length > 2 ? g[2] : 1, timeout, watch); status = "ok"; }
+                catch (Exception ex) { status = ex.Message; }
+                wallMs = sw.Elapsed.TotalMilliseconds;
+                log($"  dispatch {r + 1}: {status}, GPU {us:F1} µs, wall {wallMs:F1} ms");
+                if (status != "ok") break;
+            }
             string verdict = "";
             if (status == "ok" && opts.TryGetValue("expect", out var ex2))
             {

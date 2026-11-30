@@ -25,8 +25,15 @@ other applications on the same desktop.
 |---|---|---|---|
 | RTX 3080 Ti | NVIDIA 610.74 | hangs: Windows TDR after about 2 s, `VK_ERROR_DEVICE_LOST` after 5 s | bit-identical, 34 ms |
 | Radeon iGPU (0x164E) | AMD 26.11.2 | bit-identical, 0.2–0.5 ms | bit-identical |
-| llvmpipe | Mesa 26.3.1 (lavapipe) | bit-identical, 41 s | |
+| llvmpipe | Mesa 26.3.1 (lavapipe) | bit-identical; first dispatch 38 s (shader compiled then), next ones 16.6 ms and 0.12 ms | |
 
+- **lavapipe compiles at the first dispatch.** The first dispatch of the
+  kernel took 38 s on lavapipe. In the same process the second took
+  16.6 ms and the third 0.12 ms, all bit-identical. A recording of every call
+  shows all 352 call events at the very end of the 37 s. A short timeout on
+  the first dispatch therefore reports a "hang" on lavapipe that is only
+  compilation; warm up with one dispatch, or allow minutes
+  (`spvrun --repeat`). The kernel hangs on the 3080 Ti only.
 - **Not a runaway structured loop.** Every back-edge block of all 305 loops
   was instrumented with a counter in a storage buffer. Past a limit the
   back edge branches to the loop's merge block instead, and the first loop

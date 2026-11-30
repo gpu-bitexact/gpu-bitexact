@@ -27,6 +27,8 @@ commit.
   harness layout. `--expect-device` refuses any other device.
   `--watch b:w` prints a word of host-visible memory while the dispatch
   runs, and `--dump` also writes the buffers after a lost device.
+  `--repeat n` dispatches n times: lavapipe compiles the shader at the first
+  dispatch, which can take minutes for a large module.
 - Round 10: an application kernel that hangs on NVIDIA 610.74 (TDR), with
   what a loop watchdog and the driver statistics showed; open
   (`results/2026-11-30-round10-nvidia-hang.md`, RULES §13).
