@@ -88,7 +88,7 @@ int2 tileOf(uint gid, int w)
 {
     uint ct = (pc.mode >> 8u) & 0xFFu;
     if (ct == 0u)
-        return int2(int(gid) % (w / TS), int(gid) / (w / TS));
+        return int2(int(gid % uint(w / TS)), int(gid / uint(w / TS)));   // unsigned: no OpSRem
     return int2(int(pc.seed & 0xFFFFu) + int(gid % ct), int(pc.seed >> 16u) + int(gid / ct));
 }
 

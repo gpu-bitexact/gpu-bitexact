@@ -39,6 +39,7 @@ export __extern_cpp int bx_run_at(int kernel, uint4* inp, uint4* outp, int n, ui
         case 10: r = kProbe(inp[j]); break;
         case 11: r = kSoftFast(inp[j]); break;
         case 12: r = kTransc(inp[j]); break;
+        case 16: r = kLogCmp(inp[j]); break;
         case 13: r = kTranscHw(inp[j]); break;
         case 14: r = kNoiseQ(inp[j], iters, seed); break;
         case 15: r = kNoiseSafe(inp[j], iters); break;

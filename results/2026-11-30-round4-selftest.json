@@ -1,0 +1,107 @@
+{
+  "tool": "bitexact-selftest",
+  "date": "2026-11-30 12:03",
+  "os": "Microsoft Windows 10.0.26100",
+  "runtime": ".NET 10.0.14",
+  "scope": "Vulkan SPIR-V compiled with NoContraction (slangc -fp-mode precise); not WebGPU/WGSL",
+  "cpuReference": "ok",
+  "spirv": "selftest.precise.spv",
+  "spirvAudit": "ok (3 functions, 2 exempted instructions)",
+  "trustedDevices": 2,
+  "devices": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 3080 Ti",
+      "vendor": "NVIDIA",
+      "vendorId": "0x10DE",
+      "deviceId": "0x2208",
+      "type": "discrete",
+      "driverName": "NVIDIA",
+      "driverInfo": "610.74",
+      "driverVersion": "610.74.0.0",
+      "apiVersion": "1.4.341",
+      "conformance": "1.4.3.3",
+      "floatControls": {
+        "shaderDenormPreserveFloat32": false,
+        "shaderDenormFlushToZeroFloat32": false,
+        "shaderRoundingModeRTEFloat32": true,
+        "shaderSignedZeroInfNanPreserveFloat32": true,
+        "denormBehaviorIndependence": 1
+      },
+      "features": {
+        "VK_KHR_shader_fma.shaderFmaFloat32": true,
+        "shaderInt64": true,
+        "shaderBufferInt64Atomics": true
+      },
+      "probe": {
+        "passed": true,
+        "reason": "all outputs bit-identical to CPU",
+        "laneMismatches": {
+          "contraction": 0,
+          "fbm": 0,
+          "softmath": 0,
+          "integer": 0
+        },
+        "ms": 212.61
+      },
+      "verdict": "YES: bit-identical to the CPU reference",
+      "softwareOverHardware": {
+        "softDivFast / a\u00F7b": 7.43,
+        "softDiv / a\u00F7b": 27.34,
+        "detDiv / a\u00F7b": 6.03,
+        "softSqrtFast / sqrt": 5.89,
+        "softSin / sin": 5.23,
+        "softExp / exp": 5.69,
+        "softLog / log": 9.24,
+        "softPow / pow": 105.02
+      }
+    },
+    {
+      "index": 1,
+      "name": "AMD Radeon(TM) Graphics",
+      "vendor": "AMD",
+      "vendorId": "0x1002",
+      "deviceId": "0x164E",
+      "type": "integrated",
+      "driverName": "AMD proprietary driver",
+      "driverInfo": "26.11.2 (AMD proprietary shader compiler)",
+      "driverVersion": "2.0.353",
+      "apiVersion": "1.4.315",
+      "conformance": "1.4.0.0",
+      "floatControls": {
+        "shaderDenormPreserveFloat32": true,
+        "shaderDenormFlushToZeroFloat32": true,
+        "shaderRoundingModeRTEFloat32": true,
+        "shaderSignedZeroInfNanPreserveFloat32": true,
+        "denormBehaviorIndependence": 0
+      },
+      "features": {
+        "VK_KHR_shader_fma.shaderFmaFloat32": false,
+        "shaderInt64": true,
+        "shaderBufferInt64Atomics": true
+      },
+      "probe": {
+        "passed": true,
+        "reason": "all outputs bit-identical to CPU",
+        "laneMismatches": {
+          "contraction": 0,
+          "fbm": 0,
+          "softmath": 0,
+          "integer": 0
+        },
+        "ms": 130.65
+      },
+      "verdict": "YES: bit-identical to the CPU reference",
+      "softwareOverHardware": {
+        "softDivFast / a\u00F7b": 11.34,
+        "softDiv / a\u00F7b": 40.07,
+        "detDiv / a\u00F7b": 9.62,
+        "softSqrtFast / sqrt": 9.93,
+        "softSin / sin": 9.37,
+        "softExp / exp": 8.58,
+        "softLog / log": 14.28,
+        "softPow / pow": 20.28
+      }
+    }
+  ]
+}

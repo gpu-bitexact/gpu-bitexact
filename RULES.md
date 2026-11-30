@@ -16,6 +16,14 @@ NoContraction (it does rewrite some other float expressions there: value
 noise drifts in `default`). It is a CPU implementation, not a third GPU
 vendor, so agreeing with it is not cross-vendor evidence.
 
+**Scope.** Everything here is about **Vulkan compute with SPIR-V compiled so
+that every float add, sub and mul carries `NoContraction`** (slangc
+`-fp-mode precise`, §2). It does not carry over to WebGPU/WGSL: WGSL source
+has no per-operation control over contraction or reassociation, and a WebGPU
+implementation translates the shader again for its own back end (SPIR-V, MSL,
+HLSL/DXIL), so none of the guarantees used below can be stated, and nothing
+was measured there. The same goes for OpenGL GLSL, Metal and D3D directly.
+
 ## 1. Which operations are exact
 
 | operation | exact across devices? | evidence |
@@ -29,6 +37,8 @@ vendor, so agreeing with it is not cross-vendor evidence.
 | `sqrt`, `rsqrt` | **no** | [spec] inherited from 2-ulp `inversesqrt`; [measured] all 2^32 inputs: 359M (NVIDIA) and 322M (AMD) differ by 1 ulp |
 | `sin`, `cos`, `exp`, `exp2`, `log`, `pow`, … | **no** | [spec] absolute or ulp error bounds only; [measured] differ on both, by up to 2^30 ulp for large arguments |
 | `fma()` (GLSL.std.450 Fma) | **no**: may or may not be fused | [spec] "Inherited from OpFMul followed by OpFAdd" |
+| `OpFmaKHR` (`VK_KHR_shader_fma`, feature `shaderFmaFloat32`) | yes, **where the feature exists**: one rounding | the extension exists to provide a fused multiply-add with a single rounding (we did not find a precision table entry to cite); [measured] NVIDIA 610.74: identical to the CPU's `MathF.FusedMultiplyAdd` for all 2^32 values of one operand (two operand layouts, normal operands and results); not exposed by AMD 26.11.2 or lavapipe 26.3.1. Not used by the library (§4, "second generation") |
+| integer atomic min/max/add (32 and 64 bit) | yes: the final value does not depend on the order | min, max, add are commutative and associative on integers; 64-bit needs `shaderInt64` and `shaderBufferInt64Atomics` ([measured] present on NVIDIA, AMD and lavapipe) |
 | signed `%` (OpSRem/OpSMod) with a negative operand | **no** | [spec] poison unless the `maintenance8` feature is enabled; [measured] NVIDIA returns wrong values for negative divisors (21,626/65,536 correct), AMD happened to be right |
 | signed `/` (OpSDiv) | yes on both devices measured | [measured] 65,536/65,536 |
 | subgroup reductions (`WaveActiveSum`, …) | **no** | order and subgroup size are implementation-defined; [measured] NVIDIA uses 32 lanes, AMD 64; neither matches a fixed-order sum |
@@ -55,9 +65,32 @@ without NoContraction "a + b - a may be implemented as b", and that with it
   jondgoodwin/cone; we confirm it on 2026.17.)
 - `-fp-mode fast` produced byte-identical SPIR-V to `-fp-mode default`.
   [measured]
-- Check the binary, not the source: `SpirvInfo.Parse(spv).FullyNoContraction`
-  (in `src/BitExact`) counts contractible ops without the decoration, and the
-  device self-test refuses a module that has any.
+- Check the binary, not the source, with the **whitelist audit**
+  `SpirvAudit.Run(spv)` (`src/BitExact/SpirvAudit.cs`). Every instruction that
+  produces a float in a function reachable from the entry points must be on a
+  short list that Vulkan defines exactly (constants, loads, data movement,
+  conversions from integers, bit casts, negation, select/phi, and
+  `OpFAdd`/`OpFSub`/`OpFMul`/`OpVectorTimesScalar` **with** NoContraction);
+  GLSL.std.450 is limited to the exact ones (floor, ceil, trunc, round, fract,
+  abs, sign, integer min/max/clamp, find-bit). Reported: anything else that
+  makes floats (`OpFDiv`, `OpFRem`/`OpFMod`, matrix and dot products,
+  `OpFConvert`, `Fma`/`OpFmaKHR`, `FMix`, `SmoothStep`, `FMin`/`FMax`/`FClamp`,
+  `Sqrt`, `InverseSqrt`, all transcendentals, `Length`/`Normalize`/...),
+  `OpSRem`/`OpSMod`, subgroup and group operations, float atomics, the
+  `RelaxedPrecision` decoration, `FPFastMathMode` (decoration 40) with any flag,
+  and the `FPFastMathDefault` execution mode (6028) with flags. Exemptions are
+  per function: the library's two hardware estimates (`hwDivEstimate`,
+  `hwSqrtEstimate`, corrected exactly by their callers) may use `OpFDiv` and
+  `Sqrt`. Compile with `-DBX_AUDIT` to keep those two out of line so the
+  exemption has a function to attach to; without it they are inlined, which
+  matters: drivers honour SPIR-V `DontInline`, and a real call made
+  `softDivFast` 3.7× slower on NVIDIA [measured]. The device self-test runs
+  the audit and refuses a module that fails. [measured] 8 deliberately broken
+  shaders (dot, `/`, `%` on floats, `lerp`, `min`/`max` on floats,
+  `smoothstep`, `sqrt`, a subgroup sum) and a clean module with injected
+  `RelaxedPrecision` or `FPFastMathMode` AllowContract are all rejected; the
+  clean module, the same with `FPFastMathMode` None, and every module of this
+  repository built with `-DBX_AUDIT` pass (`results/2026-11-30-round4-audit.md`).
 - Never depend on a driver's default. [reported] vidiko/vmafx #3311: with the
   same SPIR-V, NVIDIA drivers from 595.71 changed their default fusing when the
   application's API version went from 1.3 to 1.4. [measured] On driver 610.74
@@ -118,9 +151,67 @@ expressions in the same order with binary32 floats.
 | `softDivNormalBits` | `softDivFast` without the range tests, for callers that guarantee normal operands and a normal quotient (`divInContract`); the rare estimate that is still off keeps the exact slow path | correctly rounded within the contract; outside it unspecified but still device-independent | identical to `softDivBits` wherever the contract holds, for **all 2^32 dividends** and **all 2^32 divisors** on both GPUs |
 | `softDivRcpBits` | the same with the estimate `n · (1/d)` from the hardware reciprocal and two correction steps | as above | as above |
 | `softExp` | fdlibm-style x = n·ln2 + r with two-part ln 2, Taylor degree 7, 2^n on the exponent bits; below 2^-126 → +0 | ≤1 ulp on [-87, 88] | identical for **all 2^32 inputs** |
-| `softLog`, `softLog2` | integer split into 2^k·(1+f), fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp over all normal inputs (log) | identical for **all 2^32 inputs** (log) |
+| `softLog`, `softLog2` | round 4: table reduction without division: 2^k·m, m_i from the top 6 bits of m, d = m − m_i exact, r = d·RN(1/m_i), log(m_i) as a (hi, lo) pair, degree-5 log1p(r), Fast2Sum | ≤1 ulp over **all** positive normal inputs, 99.98% exact (log and log2) | identical for **all 2^32 inputs** (log) |
+| `softLogRational`, `softLog2Rational` | the round-2 version: fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp (log), ≤2 ulp (log2) over all positive normals, 99.3% exact | identical for **all 2^32 inputs** (log) |
 | `softAtan`, `softAtan2` | Cephes `atanf` reduction (uses `softDivFast`) and polynomial; C99 special cases for zeros and infinities; signs set on the bits | ≤3 ulp (atan2, exponents ±20) | identical for 2^32 pairs (every bit pattern as y, x hashed) |
-| `softPow` | 2^(y·log2\|x\|) with C99 special cases (negative x with integer y, zeros, infinities) | ≤9 ulp for x ∈ [0.5, 2], y ∈ [-8, 8]; ≤42 ulp for x ∈ [1e-3, 1e3], y ∈ [-4, 4]; error grows with \|y·log2 x\| | identical for 2^32 pairs |
+| `softPow` | round 4: log2\|x\| from the table as a double-float, Dekker's exact product with y, 2^(hi + lo); C99 special cases (negative x with integer y, zeros, infinities) | ≤1 ulp for x ∈ [0.5, 2], y ∈ [-8, 8], for x ∈ [1e-3, 1e3], y ∈ [-4, 4] and for x ∈ [e^-80, e^80], y ∈ [-1, 1] | identical for 2^32 pairs |
+| `softPowRational` | the round-2 version: 2^(y·log2\|x\|) in single floats | ≤9 / 42 / 84 ulp on the same three ranges; error grows with \|y·log2 x\| | identical for 2^32 pairs |
+
+**Tiers.** Every function in this library is deterministic: given the
+input bits, every device that passes the self-test returns the same output
+bits. They differ in what those bits are.
+
+| tier | names | result | domain |
+|---|---|---|---|
+| `cr`: correctly rounded | `softDiv*`, `softSqrt*`, `crDivDekker` | the IEEE round-to-nearest-even value (0.5 ulp), identical to the CPU's `divss` / `sqrtss` | all inputs, including subnormals, zeros, infinities, NaN (→ 0x7FC00000); `softDivNormal` / `softDivRcp` only where `divInContract` holds (normal operands and quotient), unspecified but still deterministic elsewhere |
+| `det`: deterministic, not correctly rounded | `detRcp`, `detDiv`, `detSqrt`, `detRsqrt` (`bx_detmath.slang`) | within 2 ulp (`detRcp`, `detRsqrt`) or 3 ulp (`detDiv`, `detSqrt`) of the correctly rounded value, measured over all 2^32 inputs | all inputs, with fixed rules: subnormal inputs count as zero, results below 2^-126 become ±0, NaN → 0x7FC00000, zeros and infinities as in IEEE |
+| transcendentals | `softSin`, `softExp`, `softLog`, `softPow`, ... | within the ulp bounds in the table above | as in the table |
+
+A det function must never be mixed with its cr counterpart in data that is
+compared across machines: both are deterministic, but they give different
+bits. [measured] the det tier is built from + − × only (minimax seed, two
+Newton steps, integer exponent) and costs ×4.9–7.2 the hardware instruction
+on NVIDIA and ×6.3–10.2 on AMD, which is no cheaper than the cr tier
+(`softDivNormal` ×7.0 / ×9.8, `softSqrtFast` ×6.1 / ×9.9); prefer the cr tier,
+except `detRcp` where a reciprocal is all that is needed.
+
+**Dekker division (`crDivDekker`), and why it is exact.** q = hardware
+estimate of a/b. If |a|, |b| and |q| have exponents in [−60, 60] and q is
+not a power of two:
+
+1. Veltkamp's split with 4097 = 2^12 + 1 gives q = qh + ql and b = bh + bl
+   with 12-bit halves (no overflow: |4097·q| < 2^73). Dekker's product
+   p = RN(q·b), e = ((qh·bh − p) + qh·bl + ql·bh) + ql·bl gives p + e = q·b
+   exactly, provided no partial product underflows. q ≈ a/b, so the exponents
+   of q and b add up to that of a ± 1 ≥ −61; ql and bl are multiples of
+   ulp(q) and ulp(b), so every non-zero partial product is ≥ 2^(−61−46) =
+   2^-107, a normal float, also where the device flushes subnormals.
+2. If |a − p| ≤ |a|/4 (checked; else fallback), p is within a factor 2 of a,
+   so d = a − p is exact (Sterbenz). r = d − e = R(1 + δ), |δ| ≤ 2^-24, where
+   R = a − q·b is the true residual.
+3. q is correctly rounded iff |R| < h = ulp(q)·|b|/2 (exact: a power of two
+   times b; a quotient is never exactly halfway). At most three one-ulp steps
+   move q and z (= ±r) by ub = 2h; then q is accepted only if |z| < h(1 − 2^-18)
+   and the binade did not change. An accepted q had |R| ≤ 3.5·ub before the
+   steps, so all roundings together are below 2^-24·(3.5 + 2.5 + 1.5 + 0.5)·ub
+   = 2^-20·h < 2^-18·h. Hence |R_final| < h: correct.
+4. Anything else (outside the band, a power of two, a moved binade, a
+   rejected q, NaN) goes to the integer `softDivBits`.
+
+So the result is correctly rounded whatever estimate the hardware returned.
+[measured] all 2^32 dividends and all 2^32 divisors (other operand hashed):
+identical to `softDivBits` on NVIDIA and AMD. It is the only float-residual
+division here that is exact, but at ×17.8 / ×23.8 it is slower than
+`softDivFast` (×7.9 / ×11.3), so it is not the default.
+
+**Second generation: `VK_KHR_shader_fma`.** Where a device exposes the
+extension with `shaderFmaFloat32`, `OpFmaKHR` rounds once, and the classic
+FMA algorithms (Markstein division, exact residuals) become available: on the
+RTX 3080 Ti a Markstein division with an exact final choice among q − 1, q,
+q + 1 is correctly rounded within exponents ±100 and costs ×2.0 [measured].
+Only one of the three devices measured has the extension, so this is kept
+apart from the library (`shaders/fma.slang`) as the baseline for a future
+tier, with the current one as the fallback.
 
 **Why integers for div and sqrt.** A correct rounding decision needs the exact
 remainder. Computing it in floats needs a guaranteed single-rounding FMA, which
@@ -378,6 +469,7 @@ values. `shaders/lib/bx_terrain.slang` uses four:
 | flat distance | 0 at cells with a lower neighbour or on the edge, else min(d(n) + 1) over equal-height neighbours | breadth-first distance; values are lengths of real paths, so they only decrease towards it |
 | flat label | min(label(n)) over equal-height neighbours, start at the own index | the smallest index in the component |
 | drainage area | A(c) = 1 + Σ A(d) over donors d | the receiver graph is a forest, so the linear system has one solution; values only increase towards it |
+| flat label, by hooking (`shaders/basins.slang`) | for every equal-height edge, atomic min of the larger root onto the smaller; then P := P∘P; repeat until nothing changes | P(i) only decreases and stays inside i's component; at the fixed point neighbours share a root r with P(r) = r ≤ every member, i.e. the smallest index, whatever order the atomics ran in |
 
 Heights are compared as order-preserving integer keys (`hkey`), so `min` and
 `max` are exact and −0 < +0 is defined (SPIR-V `FMin`/`FMax` leave signed
@@ -387,6 +479,52 @@ statistics and drainage area identical on NVIDIA, AMD and lavapipe to a CPU
 reference that uses **different algorithms** (priority-flood, breadth-first
 search, sequential topological accumulation); the Slang CPU build running
 in-place sweeps on 1, 8 and 16 threads (different numbers of sweeps each time) gives the same bits.
+
+**Fill by basin merging** (`shaders/basins.slang`, round 4). The filled
+surface is a bottleneck distance: W(c) = min over paths from c to the map edge
+of the largest height on the path. Every cell descends (to its lowest strictly
+lower neighbour) to a root, a pit or an edge cell; a cell reaches its root
+without climbing, so W(c) = max(h(c), L(B)) where L(B) is the bottleneck
+level of its basin B. All basins rooted on the edge form one node O with
+L(O) = −∞. L is computed by Borůvka rounds on the basin graph:
+
+1. Every pair of neighbouring cells (u, v) on different nodes is an edge with
+   key max(a(u), h(u), h(v), a(v)) · 2^32 + (4u + direction): unique, and the
+   same seen from either side. a(u) is the largest hook weight on the way from
+   u's basin to the root of its current node (0 at the start).
+2. Every node except O takes its smallest edge (64-bit atomic min) and hooks
+   onto the node across it. With unique keys the hook graph has no cycles
+   except mutual pairs; the smaller id becomes the root.
+3. Pointer jumping gives each node its root and the largest hook weight on the
+   way; each basin raises a(B) by that and moves to the root.
+
+Why this gives L. (i) If node N's smallest edge has weight w and leads to M,
+then L(N) = max(w, L(M)): Kruskal (adding edges in increasing order) reaches w
+while N is still alone, since all N's other edges are heavier, and joins N to
+whatever contains M at that moment; N meets O exactly when that set does, or
+at w if it already contains O. (ii) After hooking, for a node X in a tree
+rooted at R, L(X) = max(pathmax(X→R), L(R)) by (i) along the hook path; and
+L(R) = min over the tree's outgoing edges (X, Y) of max(pathmax(X), w(X, Y),
+L(Y)), because the best path from R leaves the tree through some first edge,
+and pathmax(X) ≤ L(R) on that path (otherwise L(X) > L(R) although X is
+reachable from R at cost ≤ L(R)). Writing L(Y) = max(pathmax(Y), L(root of Y))
+gives the same problem on the contracted graph with edge weight
+min over cell pairs of max(a(u), h(u), h(v), a(v)), which is step 1 again.
+(iii) Every round at least halves the number of nodes other than O, so after
+at most log2(#basins) rounds all basins are in O and a(B) = L(B). Only
+integer min, max and atomics are involved, and the keys make every choice
+unique, so the result is the same on every device and in every order; it is
+the same W as Planchon–Darboux and priority-flood because all three compute
+the bottleneck distance. [measured] 4096²: 9 rounds; W, flat distances,
+labels, receivers, outlets, roots, lake statistics and drainage area
+identical to priority-flood + BFS on the CPU and to the tile relaxation, on
+NVIDIA and AMD (`results/2026-11-30-round4-depressions-4096.md`).
+
+Flats still need receivers: the filled surface is flat over every lake. The
+pipeline keeps the breadth-first distance to the nearest draining cell (the
+tile relaxation above), so receivers, outlets and drainage area are unchanged.
+A hashed secondary key or any other tie-break would be just as deterministic
+but would route water differently and change the results; it is not used.
 
 Where the algorithm is not a fixed point, fix the schedule instead. The
 implicit stream-power step (Braun & Willett 2013; `e_*` in
@@ -431,8 +569,8 @@ the same inputs, in whatever order its chunks arrive.
 
 Rules can be broken by a driver update. Ship a self-test:
 
-- `DeviceProbe.Run(device, spirv)` lints the module (all contractible ops must
-  carry NoContraction), runs one dispatch over a fixed 64-entry table (FMA
+- `DeviceProbe.Run(device, spirv)` audits the module (the whitelist of §2),
+  runs one dispatch over a fixed 64-entry table (FMA
   detectors, far-away fBm, the software math, integer helpers) and compares
   with the CPU bit for bit. The CPU side is pinned by a digest, so a CPU
   reference that drifted (a contracting JIT, a changed constant) fails too.
@@ -445,6 +583,10 @@ Rules can be broken by a driver update. Ship a self-test:
   shared state (world data, simulation). Purely visual shaders are exempt.
 - `tools/SelfTest` prints this verdict for every Vulkan device of a machine
   (hardware devices that pass, software devices, failures with the reason).
+  `--json <file>` / `--md <file>` write a summary per device (model, driver,
+  API version, float-controls properties, `VK_KHR_shader_fma` and 64-bit
+  atomics, probe result, audit result); `--bench` adds the cost of the
+  software functions relative to the hardware instruction.
 
 ## Sources
 
@@ -472,3 +614,14 @@ Rules can be broken by a driver update. Ship a self-test:
   to solve the stream power equation governing fluvial incision and landscape
   evolution*, Geomorphology 180–181, 2013 (the erosion step).
 - FastFlow, Pacific Graphics 2024 (pointer-jumping flow accumulation).
+- O. Borůvka, *O jistém problému minimálním*, Práce Moravské přírodovědecké
+  společnosti 3, 1926 (minimum spanning trees by parallel hooking).
+- Y. Shiloach, U. Vishkin, *An O(log n) parallel connectivity algorithm*,
+  J. Algorithms 3, 1982 (hooking and shortcutting).
+- T. J. Dekker, *A floating-point technique for extending the available
+  precision*, Numer. Math. 18, 1971 (exact product by splitting).
+- P. Markstein, *Computation of elementary functions on the IBM RISC
+  System/6000 processor*, IBM J. Res. Dev. 34, 1990 (FMA-based division).
+- P. T. P. Tang, *Table-driven implementation of the logarithm function in
+  IEEE floating-point arithmetic*, ACM TOMS 16, 1990 (table reduction for log).
+- Khronos, `VK_KHR_shader_fma` / `SPV_KHR_fma` extension specifications.

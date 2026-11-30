@@ -1,0 +1,283 @@
+// Depression filling by basin merging (Borůvka), and equal-W components by
+// min-hooking. Integer operations only; needs 64-bit integer atomics on
+// storage buffers (shaderInt64 + shaderBufferInt64Atomics).
+//
+// Filled surface. W(c) = min over paths from c to the map edge of the largest
+// height on the path (the minimal depression-free surface; Planchon-Darboux
+// and priority-flood compute the same). Every cell descends (D8, to its lowest
+// strictly lower neighbour) to a root: a pit, or a cell on the map edge. A
+// basin is the set of cells with the same root; all basins rooted on the map
+// edge form one node O ("ocean", id = count). With L(B) the minimax level from
+// basin B to O, W(c) = max(h(c), L(B(c))), because c reaches its own root
+// without climbing.
+//
+// L is computed on the basin graph with Borůvka rounds:
+//  * every cell pair (u, v) on different nodes is an edge with the key
+//    max(a(u), h(u), h(v), a(v)) << 32 | (u * 4 + direction), unique and
+//    symmetric; a(u) = largest hook weight on the way from u's basin to the
+//    root of its current node (0 at the start).
+//  * every node except O takes its smallest edge (64-bit atomic min) and hooks
+//    onto the node on the other side. With unique keys the only cycles are
+//    mutual pairs; the smaller id becomes the root.
+//  * pointer jumping gives every node its root and the largest hook weight on
+//    the way (pathmax); basins add it to a and move to the root.
+// A node's smallest edge leaves it at the level at which Kruskal would merge
+// it, so L(node) = max(w, L(target)); per round this is the same minimax
+// problem on the contracted graph, with the weights above. After the last
+// round every basin is in O and a(B) = L(B). See RULES.md for the argument.
+//
+// Components (lake labels). Cells u, v (8-neighbours) with equal W are joined
+// by min-hooking (atomic min of the parents' parents) and pointer jumping until
+// nothing changes; the fixed point labels each component by its smallest
+// index, whatever the order of the atomics.
+
+import bx_terrain;
+
+struct Params
+{
+    uint count;     // cells
+    uint mode;
+    uint seed;
+    uint base;      // log2 of the side length
+};
+
+[[vk::push_constant]] ConstantBuffer<Params> pc;
+[[vk::binding(0, 0)]] RWByteAddressBuffer b0;
+[[vk::binding(1, 0)]] RWByteAddressBuffer b1;
+[[vk::binding(2, 0)]] RWByteAddressBuffer b2;
+[[vk::binding(3, 0)]] RWByteAddressBuffer b3;
+
+#define WG 256
+#define KERNEL [shader("compute")][numthreads(WG, 1, 1)]
+
+uint ld(RWByteAddressBuffer b, uint i) { return b.Load(i * 4u); }
+void st(RWByteAddressBuffer b, uint i, uint v) { b.Store(i * 4u, v); }
+
+static const int FDX[4] = { 1, 0, 1, -1 };   // forward directions: E, S, SE, SW
+static const int FDY[4] = { 0, 1, 1, 1 };
+
+bool onEdge(uint i)
+{
+    uint w = 1u << pc.base;
+    uint x = i & (w - 1u), y = i >> pc.base;
+    return x == 0u || y == 0u || x == w - 1u || y == w - 1u;
+}
+
+// b0 = h keys -> b1 = D8 receiver: the lowest strictly lower neighbour
+// (smallest index on ties), own index for pits and map-edge cells.
+KERNEL void bn_rcv(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    uint best = ld(b0, i), r = i;
+    if (!onEdge(i))
+    {
+        int w = int(1u << pc.base);
+        for (int k = 0; k < 8; k++)
+        {
+            uint j = uint(int(i) + ndy(k) * w + ndx(k));
+            uint hj = ld(b0, j);
+            if (hj < best || (hj == best && r != i && j < r))
+            {
+                best = hj;
+                r = j;
+            }
+        }
+    }
+    st(b1, i, r);
+}
+
+// b0 = roots -> b1 = basin of each cell (O = count for map-edge roots);
+// b2 = basin state: node[B] at B, a[B] at count + 1 + B (count + 1 threads).
+KERNEL void bn_label(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    if (i < n)
+    {
+        uint r = ld(b0, i);
+        st(b1, i, onEdge(r) ? n : r);
+    }
+    st(b2, i, i);
+    st(b2, n + 1u + i, 0u);
+}
+
+// Per round, b0 = basin of cell, b1 = basin state -> b2 = cell cache: current
+// node at i, a at count + i; b3 = 64-bit slots, reset to all ones.
+KERNEL void bn_cache(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    if (i < n)
+    {
+        uint b = ld(b0, i);
+        st(b2, i, ld(b1, b));
+        st(b2, n + i, ld(b1, n + 1u + b));
+    }
+    b3.Store2(i * 8u, uint2(0xFFFFFFFFu, 0xFFFFFFFFu));
+}
+
+// b0 = h keys, b1 = cell cache -> b3 = smallest edge key of every node except O.
+KERNEL void bn_edges(uint3 id : SV_DispatchThreadID)
+{
+    uint u = id.x;
+    uint n = pc.count;
+    if (u >= n)
+        return;
+    int w = int(1u << pc.base);
+    int x = int(u) & (w - 1), y = int(u >> pc.base);
+    uint nu = ld(b1, u), au = max(ld(b1, n + u), ld(b0, u));
+    for (int d = 0; d < 4; d++)
+    {
+        int vx = x + FDX[d], vy = y + FDY[d];
+        if (vx < 0 || vx >= w || vy >= w)
+            continue;
+        uint v = uint(vy * w + vx);
+        uint nv = ld(b1, v);
+        if (nv == nu)
+            continue;
+        uint k = max(au, max(ld(b1, n + v), ld(b0, v)));
+        uint64_t key = (uint64_t(k) << 32) | uint64_t(u * 4u + uint(d));
+        if (nu != n)
+            b3.InterlockedMinU64(nu * 8u, key);
+        if (nv != n)
+            b3.InterlockedMinU64(nv * 8u, key);
+    }
+}
+
+// b0 = slots, b1 = cell cache -> b2 = hook: parent at i, weight at count + 1 + i;
+// b3[3] = 1 if some node hooked.
+KERNEL void bn_hook(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    uint2 s = b0.Load2(i * 8u);
+    uint p = i, m = 0u;
+    if (!(s.x == 0xFFFFFFFFu && s.y == 0xFFFFFFFFu))
+    {
+        uint e = s.x;                                   // low word: u * 4 + direction
+        uint u = e >> 2u, d = e & 3u;
+        int w = int(1u << pc.base);
+        uint v = uint(int(u) + FDY[d] * w + FDX[d]);
+        uint nu = ld(b1, u), nv = ld(b1, v);
+        p = nu == i ? nv : nu;
+        m = s.y;
+        b3.Store(12u, 1u);
+    }
+    st(b2, i, p);
+    st(b2, n + 1u + i, m);
+}
+
+// Mutual pairs: the smaller id becomes a root. b0 -> b1 (parent, weight).
+KERNEL void bn_mutual(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    uint p = ld(b0, i), m = ld(b0, n + 1u + i);
+    if (p != i && ld(b0, p) == i && i < p)
+    {
+        p = i;
+        m = 0u;
+    }
+    st(b1, i, p);
+    st(b1, n + 1u + i, m);
+}
+
+// Pointer jumping with pathmax: P' = P(P), M' = max(M, M(P)). b0 -> b1, b3[3] = changed.
+KERNEL void bn_jump(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    uint p = ld(b0, i), m = ld(b0, n + 1u + i);
+    uint pp = ld(b0, p), mp = ld(b0, n + 1u + p);
+    st(b1, i, pp);
+    st(b1, n + 1u + i, max(m, mp));
+    if (pp != p)
+        b3.Store(12u, 1u);
+}
+
+// b0 = (root, pathmax) per node -> b1 = basin state, in place.
+KERNEL void bn_update(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i > n)
+        return;
+    uint nd = ld(b1, i);
+    st(b1, i, ld(b0, nd));
+    st(b1, n + 1u + i, max(ld(b1, n + 1u + i), ld(b0, n + 1u + nd)));
+}
+
+// b0 = h keys, b1 = basin of cell, b2 = basin state -> b3 = W keys.
+KERNEL void bn_final(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint n = pc.count;
+    if (i >= n)
+        return;
+    st(b3, i, max(ld(b0, i), ld(b2, n + 1u + ld(b1, i))));
+}
+
+// ---- components of equal W. Reads and atomics go to different buffers, so
+// no plain load races with an atomic: a round is copy P -> Q, cc_hook (reads
+// P, atomic min into Q), cc_jump (Q -> P).
+
+KERNEL void cc_init(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < pc.count)
+        st(b1, id.x, id.x);
+}
+
+// b0 = W keys, b1 = P, b2 = Q (atomic min), b3[3] = changed. For every
+// equal-W edge the larger of the two roots P(P(.)) is hooked onto the smaller.
+KERNEL void cc_hook(uint3 id : SV_DispatchThreadID)
+{
+    uint u = id.x;
+    if (u >= pc.count)
+        return;
+    int w = int(1u << pc.base);
+    int x = int(u) & (w - 1), y = int(u >> pc.base);
+    uint wu = ld(b0, u);
+    uint pu = ld(b1, ld(b1, u));
+    for (int d = 0; d < 4; d++)
+    {
+        int vx = x + FDX[d], vy = y + FDY[d];
+        if (vx < 0 || vx >= w || vy >= w)
+            continue;
+        uint v = uint(vy * w + vx);
+        if (ld(b0, v) != wu)
+            continue;
+        uint pv = ld(b1, ld(b1, v));
+        if (pu == pv)
+            continue;
+        uint old;
+        if (pu < pv)
+            b2.InterlockedMin(pv * 4u, pu, old);
+        else
+            b2.InterlockedMin(pu * 4u, pv, old);
+        b3.Store(12u, 1u);
+    }
+}
+
+// b0 = Q -> b1 = P(i) = Q(Q(i)), b3[3] = changed.
+KERNEL void cc_jump(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    uint q = ld(b0, i), qq = ld(b0, q);
+    st(b1, i, qq);
+    if (qq != q)
+        b3.Store(12u, 1u);
+}

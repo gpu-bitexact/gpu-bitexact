@@ -13,6 +13,12 @@ scans, sorting, flow accumulation, depression filling, lakes and stream-power
 erosion all give identical bits on every device and on the CPU.
 Numbers: [REPORT.md](REPORT.md). Rules and their evidence: [RULES.md](RULES.md).
 
+**Scope: Vulkan SPIR-V only, compiled with NoContraction** (`slangc -fp-mode
+precise`). The rules and results do not apply to WebGPU/WGSL (no
+per-operation control over contraction in the source, and the browser
+translates the shader again for its own back end), nor to GLSL, Metal or D3D
+used directly; nothing was measured there.
+
 ## 1. Can I trust the GPUs in this machine?
 
 ```powershell
@@ -24,6 +30,10 @@ dotnet run --project tools/SelfTest -c Release
 One line per Vulkan device: `YES` (bit-identical to the CPU reference), `NO`
 with the reason, or `PASS, software implementation` for CPU drivers such as
 lavapipe. The exit code is 0 if at least one hardware device passed.
+`-- --json summary.json --md summary.md` also writes a per-device summary
+(model, driver, API version, float-controls properties, `VK_KHR_shader_fma`,
+64-bit atomics, SPIR-V audit, probe result); `--bench` adds how much slower
+the software functions are than the hardware instructions on that device.
 
 ## 2. Use it in your project
 
@@ -31,10 +41,13 @@ lavapipe. The exit code is 0 if at least one hardware device passed.
    need (`bx_hash`, `bx_noise`, `bx_softmath`, `bx_terrain`).
 2. **Compile with** `slangc -fp-mode precise` (puts `NoContraction` on every
    float operation; without it drivers fuse multiply-adds differently).
-3. **Check the device at start-up** with the same SPIR-V you will run:
+3. **Check the device at start-up** with the same source and flags you will
+   run, built once more with `-DBX_AUDIT` (identical except that the two
+   hardware estimates the library corrects exactly stay out of line, so the
+   SPIR-V audit can exempt exactly them; ship the inlined build for speed):
    ```csharp
-   var probe = DeviceProbe.Run(device, spirv);   // src/BitExact/DeviceProbe.cs
-   if (!probe.Passed) UseCpuPath();              // probe.Reason says why
+   var probe = DeviceProbe.Run(device, auditSpirv); // src/BitExact/DeviceProbe.cs
+   if (!probe.Passed) UseCpuPath();                 // probe.Reason says why
    ```
    Your module needs a `probe` entry point; copy it from `shaders/selftest.slang`.
 4. **Write kernels by the rules** (details in RULES.md):
@@ -59,7 +72,7 @@ height map plus the self-test entry) and 40 lines of C#: self-test, one
 dispatch, bit-for-bit comparison with the CPU.
 
 ```powershell
-& "$env:VULKAN_SDK\Bin\slangc.exe" examples/Minimal/heights.slang -I shaders/lib -target spirv -fvk-use-entrypoint-name -fp-mode precise -o examples/Minimal/heights.spv
+& "$env:VULKAN_SDK\Bin\slangc.exe" examples/Minimal/heights.slang -I shaders/lib -target spirv -fvk-use-entrypoint-name -fp-mode precise -DBX_AUDIT -o examples/Minimal/heights.spv
 dotnet run --project examples/Minimal -c Release
 ```
 
@@ -69,13 +82,17 @@ dotnet run --project examples/Minimal -c Release
 |---|---|
 | `shaders/lib/bx_hash.slang` | PCG hashes, lattice hashes, `floorMod` / `floorDiv` |
 | `shaders/lib/bx_noise.slang` | value / gradient noise, fBm; fixed-point `gradNoise3Q` / `fbm3Q`; `ftz` |
-| `shaders/lib/bx_softmath.slang` | correctly rounded division and sqrt (integer, hardware-estimate + exact correction, normal-operand variant); sin, cos, exp2, exp, log, atan2, pow |
+| `shaders/lib/bx_softmath.slang` | `cr` tier, correctly rounded: division and sqrt (integer; hardware estimate + exact correction; normal-operand variant; Dekker variant); sin, cos, exp2, exp, log/log2 (table reduction), atan2, pow |
+| `shaders/lib/bx_detmath.slang` | `det` tier, deterministic but not correctly rounded (≤ 3 ulp): `detRcp`, `detDiv`, `detSqrt`, `detRsqrt` from + − × and bit operations only |
 | `shaders/lib/bx_terrain.slang` | per-cell operators of the terrain pipeline (fill, flat routing, labels, drainage), shared by GPU and CPU |
 | `shaders/primitives.slang` | fixed-tree reduction, scan, stable radix sort, flow accumulation by pointer jumping |
 | `shaders/terrain.slang` | depression filling, lakes, outlets, chunked windows, implicit stream-power erosion |
+| `shaders/basins.slang` | depression filling by basin merging (Borůvka, 64-bit integer atomics) and lake labels by min-hooking |
+| `shaders/fma.slang` | `OpFmaKHR` probe and FMA division (needs `VK_KHR_shader_fma`; not part of the library) |
+| `shaders/audit/` | deliberately broken shaders the SPIR-V audit must reject |
 | `shaders/selftest.slang` | the self-test kernel alone |
 | `shaders/cpu/bx_cpu.slang` | CPU export of the same code (slangc → C++ → DLL) |
-| `src/BitExact/` | C# reference (`Cpu/`), minimal Vulkan runner (`Vulkan/`), `DeviceProbe`, SPIR-V linter |
+| `src/BitExact/` | C# reference (`Cpu/`), minimal Vulkan runner (`Vulkan/`), `DeviceProbe`, SPIR-V whitelist audit (`SpirvAudit`) |
 | `tools/SelfTest/` | the per-device verdict above |
 | `tools/BitExactCheck/` | the measurement harness behind REPORT.md |
 
@@ -87,9 +104,11 @@ dotnet run --project examples/Minimal -c Release
 dotnet run --project tools/BitExactCheck -c Release -- all --out results/mine.md
 ```
 
-Other commands: `exhaustive` (all 2^32 inputs; `--set unary,fast,divn,transc`),
-`prims`, `flowprof`, `depressions`, `chunks`, `erosion`, `cputerrain`,
-`slangcpu`. Options: `--api 1.3,1.4`, `--device <i>`, `--sizes 10,12`
+Other commands: `exhaustive` (all 2^32 inputs; `--set unary,fast,divn,det,transc`),
+`prims`, `flowprof`, `depressions`, `chunks`, `erosion` (`--basins` adds the
+basin-merging fill), `cputerrain`, `slangcpu`, `features` (device extensions
+and features, from our own Vulkan bindings), `fmaprobe`, `detulp`, `logulp`,
+`audit`. Options: `--api 1.3,1.4`, `--device <i>`, `--sizes 10,12`
 (log2 of the map side), `--validation`. `--add-icd <icd.json>` adds a Vulkan
 driver for this process only (`VK_ADD_DRIVER_FILES`; `--only-icd` uses
 `VK_DRIVER_FILES`), e.g. an unpacked, not installed, lavapipe. Implicit layers

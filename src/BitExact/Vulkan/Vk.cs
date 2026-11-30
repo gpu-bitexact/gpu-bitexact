@@ -164,7 +164,9 @@ public static unsafe class Vk
         ST_DESCRIPTOR_SET_ALLOCATE_INFO = 34, ST_WRITE_DESCRIPTOR_SET = 35, ST_COMMAND_POOL_CREATE_INFO = 39,
         ST_COMMAND_BUFFER_ALLOCATE_INFO = 40, ST_COMMAND_BUFFER_BEGIN_INFO = 42, ST_MEMORY_BARRIER = 46,
         ST_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES = 50, ST_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES = 52,
-        ST_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001;
+        ST_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001,
+        ST_PHYSICAL_DEVICE_FEATURES_2 = 1000059000, ST_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES = 51,
+        ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR = 1000579000;
 
     public const uint QUEUE_COMPUTE_BIT = 0x2;
     public const uint MEM_DEVICE_LOCAL = 0x1, MEM_HOST_VISIBLE = 0x2, MEM_HOST_COHERENT = 0x4, MEM_HOST_CACHED = 0x8;
@@ -192,6 +194,8 @@ public static unsafe class Vk
     [DllImport(Lib)] public static extern int vkEnumeratePhysicalDevices(nint instance, uint* count, nint* devices);
     [DllImport(Lib)] public static extern void vkGetPhysicalDeviceProperties(nint pd, byte* props);
     [DllImport(Lib)] public static extern void vkGetPhysicalDeviceProperties2(nint pd, byte* props2);
+    [DllImport(Lib)] public static extern void vkGetPhysicalDeviceFeatures2(nint pd, byte* features2);
+    [DllImport(Lib)] public static extern int vkEnumerateDeviceExtensionProperties(nint pd, nint layer, uint* count, byte* props);
     [DllImport(Lib)] public static extern void vkGetPhysicalDeviceQueueFamilyProperties(nint pd, uint* count, VkQueueFamilyProperties* props);
     [DllImport(Lib)] public static extern void vkGetPhysicalDeviceMemoryProperties(nint pd, byte* props);
     [DllImport(Lib)] public static extern int vkCreateDevice(nint pd, VkDeviceCreateInfo* info, nint alloc, nint* device);

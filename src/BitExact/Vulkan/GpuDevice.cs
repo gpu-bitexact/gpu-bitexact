@@ -25,7 +25,19 @@ public sealed record DeviceInfo(
         : VersionString(DriverVersionRaw);
 
     public string Short => $"{Name} ({Vendor}, driver {DriverInfo})";
+
+    /// <summary>Device extensions the driver reports.</summary>
+    public IReadOnlyList<string> Extensions { get; init; } = [];
+    /// <summary>VK_KHR_shader_fma present and shaderFmaFloat32 true (single-rounding OpFmaKHR).</summary>
+    public bool ShaderFmaFloat32 { get; init; }
+    /// <summary>Vulkan 1.2 shaderBufferInt64Atomics.</summary>
+    public bool BufferInt64Atomics { get; init; }
+    /// <summary>VkPhysicalDeviceFeatures.shaderInt64.</summary>
+    public bool ShaderInt64 { get; init; }
 }
+
+/// <summary>Optional features to enable when opening a device.</summary>
+public sealed record DeviceOptions(bool Int64Atomics = false, bool ShaderFma = false);
 
 /// <summary>
 /// One Vulkan instance created with a chosen apiVersion. The apiVersion passed
@@ -128,11 +140,38 @@ public sealed unsafe class VkContext : IDisposable
         bool ftz32 = *(uint*)(v12 + 572) != 0;
         bool rte32 = *(uint*)(v12 + 584) != 0;
         string typeName = type switch { 1 => "integrated", 2 => "discrete", 3 => "virtual", 4 => "cpu", _ => "other" };
+
+        // Device extensions.
+        uint ne = 0;
+        vkEnumerateDeviceExtensionProperties(pd, 0, &ne, null);
+        var extBytes = new byte[Math.Max(1, ne) * 260];
+        var exts = new List<string>();
+        fixed (byte* eb = extBytes)
+        {
+            vkEnumerateDeviceExtensionProperties(pd, 0, &ne, eb);
+            for (int e = 0; e < ne; e++) exts.Add(Cstr(eb + e * 260, 256));
+        }
+        bool hasFma = exts.Contains("VK_KHR_shader_fma");
+
+        // Features2 -> Vulkan12Features (-> ShaderFmaFeaturesKHR if the extension exists).
+        byte* f2 = stackalloc byte[512];
+        byte* f12 = stackalloc byte[512];
+        byte* ffma = stackalloc byte[64];
+        new Span<byte>(f2, 512).Clear(); new Span<byte>(f12, 512).Clear(); new Span<byte>(ffma, 64).Clear();
+        *(uint*)f2 = ST_PHYSICAL_DEVICE_FEATURES_2; *(nint*)(f2 + 8) = (nint)f12;
+        *(uint*)f12 = ST_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        if (hasFma) { *(nint*)(f12 + 8) = (nint)ffma; *(uint*)ffma = ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR; }
+        vkGetPhysicalDeviceFeatures2(pd, f2);
+        // VkPhysicalDeviceFeatures starts at +16; shaderInt64 is member 40 (0-based).
+        bool int64 = *(uint*)(f2 + 16 + 40 * 4) != 0;
+        bool int64Atomics = *(uint*)(f12 + 16 + 5 * 4) != 0;
+        bool fma32 = hasFma && *(uint*)(ffma + 16 + 4) != 0;
         return new DeviceInfo(index, name, vendor, devId, typeName, api, drv, driverId, driverName, driverInfo, conf,
-            tsPeriod, subgroup, dp32, ftz32, rte32, szinp32, denormIndep);
+            tsPeriod, subgroup, dp32, ftz32, rte32, szinp32, denormIndep)
+        { Extensions = exts, ShaderFmaFloat32 = fma32, BufferInt64Atomics = int64Atomics, ShaderInt64 = int64 };
     }
 
-    public GpuDevice Open(int index) => new(this, Devices[index], _physical[index]);
+    public GpuDevice Open(int index, DeviceOptions? options = null) => new(this, Devices[index], _physical[index], options ?? new DeviceOptions());
 
     public void Dispose()
     {
@@ -201,8 +240,11 @@ public sealed unsafe class GpuDevice : IDisposable
     readonly uint _memTypeCount;
     readonly (uint Flags, uint Heap)[] _memTypes = new (uint, uint)[32];
 
-    internal GpuDevice(VkContext ctx, DeviceInfo info, nint pd)
+    public DeviceOptions Options { get; }
+
+    internal GpuDevice(VkContext ctx, DeviceInfo info, nint pd, DeviceOptions options)
     {
+        Options = options;
         Info = info;
         _pd = pd;
 
@@ -237,8 +279,36 @@ public sealed unsafe class GpuDevice : IDisposable
         float prio = 1.0f;
         var qci = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = _family, queueCount = 1, pQueuePriorities = (nint)(&prio) };
         var dci = new VkDeviceCreateInfo { sType = ST_DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = (nint)(&qci) };
+        // Optional features: Features2 (shaderInt64) -> Vulkan12Features (int64 atomics) -> FMA.
+        byte* f2 = stackalloc byte[512];
+        byte* f12 = stackalloc byte[512];
+        byte* ffma = stackalloc byte[64];
+        new Span<byte>(f2, 512).Clear(); new Span<byte>(f12, 512).Clear(); new Span<byte>(ffma, 64).Clear();
+        nint fmaName = Marshal.StringToHGlobalAnsi("VK_KHR_shader_fma");
+        nint* extNames = stackalloc nint[1];
+        extNames[0] = fmaName;
+        if (options.Int64Atomics || options.ShaderFma)
+        {
+            *(uint*)f2 = ST_PHYSICAL_DEVICE_FEATURES_2; *(nint*)(f2 + 8) = (nint)f12;
+            *(uint*)f12 = ST_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            if (options.Int64Atomics)
+            {
+                *(uint*)(f2 + 16 + 40 * 4) = 1;          // shaderInt64
+                *(uint*)(f12 + 16 + 5 * 4) = 1;          // shaderBufferInt64Atomics
+            }
+            if (options.ShaderFma)
+            {
+                *(nint*)(f12 + 8) = (nint)ffma;
+                *(uint*)ffma = ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR;
+                *(uint*)(ffma + 20) = 1;                 // shaderFmaFloat32
+                dci.enabledExtensionCount = 1;
+                dci.ppEnabledExtensionNames = (nint)extNames;
+            }
+            dci.pNext = (nint)f2;
+        }
         nint dev;
-        Check(vkCreateDevice(pd, &dci, 0, &dev), "vkCreateDevice");
+        try { Check(vkCreateDevice(pd, &dci, 0, &dev), "vkCreateDevice"); }
+        finally { Marshal.FreeHGlobal(fmaName); }
         _device = dev;
         nint queue;
         vkGetDeviceQueue(_device, _family, 0, &queue);

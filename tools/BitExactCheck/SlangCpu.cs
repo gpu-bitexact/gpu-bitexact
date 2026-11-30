@@ -26,7 +26,7 @@ public sealed unsafe class SlangCpuLib : IDisposable
         ["b_sin_hw"] = 25, ["b_sin_soft"] = 26, ["b_exp2_hw"] = 27, ["b_exp2_soft"] = 28, ["x_unary"] = 30,
         ["t_softfast"] = 11, ["t_transc"] = 12, ["t_transc_hw"] = 13, ["x_fast"] = 31, ["x_transc"] = 32,
         ["b_div_fast"] = 40, ["b_sqrt_fast"] = 41, ["b_exp_hw"] = 42, ["b_exp_soft"] = 43, ["b_log_hw"] = 44,
-        ["t_noiseq"] = 14, ["t_noisesafe"] = 15, ["b_fbmq"] = 50,
+        ["t_noiseq"] = 14, ["t_noisesafe"] = 15, ["t_logcmp"] = 16, ["b_fbmq"] = 50,
         ["b_log_soft"] = 45, ["b_atan2_hw"] = 46, ["b_atan2_soft"] = 47, ["b_pow_hw"] = 48, ["b_pow_soft"] = 49,
     };
 

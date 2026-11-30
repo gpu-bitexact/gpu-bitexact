@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using BitExact;
@@ -114,13 +115,13 @@ public static class CpuChecks
         sb.AppendLine("| function | inputs | max ulp | mean ulp | worst input |");
         sb.AppendLine("|---|---|---|---|---|");
         const int n = 1 << 20;
-        void Measure(string name, string range, Func<Rng, U4> gen, int lane, Func<U4, double> refFn)
+        void Measure(string name, string range, Func<Rng, U4> gen, int lane, Func<U4, double> refFn, string kernel = "t_transc")
         {
             var r = new Rng(0xACC2);
             var inp = new U4[n];
             for (int i = 0; i < n; i++) inp[i] = gen(r);
             var o = new U4[n];
-            lib.RunParallel("t_transc", inp, o, 0, 0);
+            lib.RunParallel(kernel, inp, o, 0, 0);
             long max = 0, sum = 0; U4 worst = default;
             for (int i = 0; i < n; i++)
             {
@@ -139,6 +140,81 @@ public static class CpuChecks
         Measure("softAtan2", "y, x random normals, exponent [-20, 20]", r => X(0, 1, r.Normal(-20, 20), r.Normal(-20, 20)), 2, v => Math.Atan2(F(v.Z), F(v.W)));
         Measure("softPow", "x in [0.5, 2], y in [-8, 8]", r => X(0, r.Range(0.5f, 2f), r.Range(-8f, 8f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)));
         Measure("softPow", "x in [1e-3, 1e3], y in [-4, 4]", r => X(0, MathF.Exp(r.Range(-6.9f, 6.9f)), r.Range(-4f, 4f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)));
+        // Round 4: table reduction (softLog, softLog2, softPow) vs the round-2 rational versions.
+        Func<Rng, U4> any = r => X(0, r.Normal(-126, 127, false), 1, 1);
+        Func<Rng, U4> near1 = r => X(0, r.Range(0.9f, 1.1f), 1, 1);
+        Measure("softLogRational", "x = random normal, exponent [-126, 127]", any, 1, v => Math.Log(F(v.Y)), "t_logcmp");
+        Measure("softLog", "x in [0.9, 1.1]", near1, 1, v => Math.Log(F(v.Y)));
+        Measure("softLogRational", "x in [0.9, 1.1]", near1, 1, v => Math.Log(F(v.Y)), "t_logcmp");
+        Measure("softLog2", "x = random normal, exponent [-126, 127]", any, 0, v => Math.Log2(F(v.Y)), "t_logcmp");
+        Measure("softLog2Rational", "x = random normal, exponent [-126, 127]", any, 2, v => Math.Log2(F(v.Y)), "t_logcmp");
+        Measure("softLog2", "x in [0.9, 1.1]", near1, 0, v => Math.Log2(F(v.Y)), "t_logcmp");
+        Measure("softLog2Rational", "x in [0.9, 1.1]", near1, 2, v => Math.Log2(F(v.Y)), "t_logcmp");
+        Measure("softPowRational", "x in [0.5, 2], y in [-8, 8]", r => X(0, r.Range(0.5f, 2f), r.Range(-8f, 8f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)), "t_logcmp");
+        Measure("softPowRational", "x in [1e-3, 1e3], y in [-4, 4]", r => X(0, MathF.Exp(r.Range(-6.9f, 6.9f)), r.Range(-4f, 4f), 1), 3, v => Math.Pow(F(v.Y), F(v.Z)), "t_logcmp");
+        Func<Rng, U4> wide = r => X(0, MathF.Exp(r.Range(-80f, 80f)), r.Range(-1f, 1f), 1);
+        Measure("softPow", "x in [e^-80, e^80], y in [-1, 1]", wide, 3, v => Math.Pow(F(v.Y), F(v.Z)));
+        Measure("softPowRational", "x in [e^-80, e^80], y in [-1, 1]", wide, 3, v => Math.Pow(F(v.Y), F(v.Z)), "t_logcmp");
+        return sb.ToString();
+    }
+
+    /// <summary>Max ulp of softLog and softLog2 (table) and of their round-2
+    /// rational versions over every positive normal float, against
+    /// Math.Log / Math.Log2 in double rounded to float.</summary>
+    public static string LogUlpExhaustive(Action<string>? progress = null)
+    {
+        var lib = SlangCpuLib.Reference;
+        const uint lo = 0x00800000u, hi = 0x7F800000u;
+        const int chunk = 1 << 20;
+        int chunks = (int)((hi - lo) / chunk);
+        var names = new[] { "softLog", "softLogRational", "softLog2", "softLog2Rational" };
+        var max = new long[4]; var worst = new uint[4]; var sums = new double[4];
+        var hist = new long[4, 3];
+        var gate = new object();
+        var sw = Stopwatch.StartNew();
+        int done = 0;
+        Parallel.For(0, chunks, c =>
+        {
+            var inp = new U4[chunk];
+            uint b0 = lo + (uint)c * chunk;
+            for (int i = 0; i < chunk; i++) inp[i] = new(0, b0 + (uint)i, 0x3F800000u, 0);
+            var t = new U4[chunk]; var q = new U4[chunk];
+            lib.Run("t_transc", inp, t, 0, 0);
+            lib.Run("t_logcmp", inp, q, 0, 0);
+            var lmax = new long[4]; var lw = new uint[4]; var ls = new double[4]; var lh = new long[4, 3];
+            for (int i = 0; i < chunk; i++)
+            {
+                float x = F(inp[i].Y);
+                uint wl = U((float)Math.Log(x)), w2 = U((float)Math.Log2(x));
+                uint[] got = [t[i].Y, q[i].Y, q[i].X, q[i].Z];
+                for (int k = 0; k < 4; k++)
+                {
+                    long d = Ulp.Distance(got[k], k < 2 ? wl : w2);
+                    if (d == long.MaxValue) d = 1L << 40;
+                    ls[k] += d;
+                    lh[k, Math.Min(d, 2)]++;
+                    if (d > lmax[k]) { lmax[k] = d; lw[k] = inp[i].Y; }
+                }
+            }
+            lock (gate)
+            {
+                for (int k = 0; k < 4; k++)
+                {
+                    sums[k] += ls[k];
+                    for (int j = 0; j < 3; j++) hist[k, j] += lh[k, j];
+                    if (lmax[k] > max[k]) { max[k] = lmax[k]; worst[k] = lw[k]; }
+                }
+                if (++done % 256 == 0) progress?.Invoke($"  log ulp: {done}/{chunks} chunks, {sw.Elapsed.TotalSeconds:F0}s");
+            }
+        });
+        long n = (long)chunks * chunk;
+        var sb = new StringBuilder();
+        sb.AppendLine($"All {n} positive normal floats, {sw.Elapsed.TotalSeconds:F0}s (Slang CPU build, reference: double log rounded to float).");
+        sb.AppendLine();
+        sb.AppendLine("| function | max ulp | mean ulp | exact | 1 ulp | >1 ulp | worst x |");
+        sb.AppendLine("|---|---|---|---|---|---|---|");
+        for (int k = 0; k < 4; k++)
+            sb.AppendLine($"| {names[k]} | {max[k]} | {sums[k] / n:F4} | {hist[k, 0]} | {hist[k, 1]} | {hist[k, 2]} | {F(worst[k]):G9} (0x{worst[k]:X8}) |");
         return sb.ToString();
     }
 

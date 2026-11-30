@@ -206,6 +206,24 @@ void unpackNormalized(uint a, out uint m, out int e)
     e = ea - 127;
 }
 
+// The only places where the library uses hardware division and sqrt. Their
+// results are estimates that the callers correct exactly, so the SPIR-V audit
+// (src/BitExact/SpirvAudit.cs) exempts exactly these two functions. Compiled
+// with -DBX_AUDIT they are kept out of line so the exemption has a function
+// to point at; otherwise they are inlined, because drivers honour the SPIR-V
+// DontInline control and a real call costs a lot (NVIDIA: softDivFast x3.7).
+#ifdef BX_AUDIT
+#define BX_ESTIMATE [noinline]
+#else
+#define BX_ESTIMATE
+#endif
+BX_ESTIMATE
+public float hwDivEstimate(float a, float b) { return a / b; }
+// (slangc inlines a function whose body is a single intrinsic call even with
+// [noinline]; the no-op bit round trip prevents that.)
+BX_ESTIMATE
+public float hwSqrtEstimate(float x) { return asfloat(asuint(sqrt(x)) | 0u); }
+
 public uint softDivFastBits(uint a, uint b)
 {
     uint path;
@@ -231,7 +249,7 @@ public uint softDivFastPath(uint a, uint b, out uint path)
     uint mb = fb | HIDDEN;
 
     // Estimate on operands in [1, 4) / [1, 2): always normal, inside the spec range.
-    float q0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa) / asfloat(0x3F800000u | fb);
+    float q0 = hwDivEstimate(asfloat((lo ? 0x40000000u : 0x3F800000u) | fa), asfloat(0x3F800000u | fb));
     // Candidate significand straight from the bits: for q0 in [1, 2) this is
     // exactly q0 * 2^23; just outside that range it is off by at most one.
     uint q = asuint(q0) - 0x3F000000u;
@@ -277,6 +295,19 @@ public bool divInContract(uint a, uint b)
     return uint(exp - 1) < 254u;
 }
 
+// A narrower band for residual-based float methods (Dekker, Markstein): the
+// exponents of a, b and a/b in [-100, 100], so that the residual a - q*b
+// (about 2^-24 |a|) and the splitting products stay far from subnormals and
+// overflow on every device.
+public bool divInSafeBand(uint a, uint b)
+{
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    if (ea - 27u > 200u || eb - 27u > 200u)
+        return false;
+    int exp = int(ea) - int(eb) + ((a & MANT_MASK) < (b & MANT_MASK) ? 126 : 127);
+    return uint(exp - 27) <= 200u;
+}
+
 uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint path)
 {
     uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
@@ -286,7 +317,7 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
     uint mb = fb | HIDDEN;
     float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
     float d0 = asfloat(0x3F800000u | fb);
-    float q0 = RCP != 0 ? n0 * (1.0f / d0) : n0 / d0;
+    float q0 = RCP != 0 ? n0 * hwDivEstimate(1.0f, d0) : hwDivEstimate(n0, d0);
     uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
     int m = int(mb);
     int r = int((num << 23u) - q * mb);
@@ -314,6 +345,65 @@ public uint softDivRcpPath(uint a, uint b, out uint path) { return softDivNormal
 public float softDivNormal(float a, float b) { return asfloat(softDivNormalBits(asuint(a), asuint(b))); }
 public float softDivRcp(float a, float b) { return asfloat(softDivRcpBits(asuint(a), asuint(b))); }
 
+// ---- Round 4: correctly rounded division from a float-only residual
+// (Dekker's exact product, no FMA, no integer multiply). Candidate for the
+// "cr" tier; see RULES.md §4 for the argument and what is proven.
+//
+// Band: exponents of a, b and a/b in [-60, 60]. Then every partial product
+// of the Veltkamp/Dekker scheme is >= 2^-107 and <= 2^74, i.e. normal, so
+// the product q*b = p + e is exact on every device. Outside the band, and
+// whenever the decision below is not clear-cut, the exact integer division
+// runs instead. path: 0 decided in floats, 1 outside the band, 2 fallback.
+public bool divInDekkerBand(uint a, uint b)
+{
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    if (ea - 67u > 120u || eb - 67u > 120u)
+        return false;
+    int exp = int(ea) - int(eb) + ((a & MANT_MASK) < (b & MANT_MASK) ? 126 : 127);
+    return uint(exp - 67) <= 120u;
+}
+
+public uint crDivDekkerPath(uint a, uint b, out uint path)
+{
+    path = 1u;
+    if (!divInDekkerBand(a, b))
+        return softDivFastBits(a, b);
+    path = 2u;
+    float fa = asfloat(a), fb = asfloat(b);
+    float q = hwDivEstimate(fa, fb);                    // hardware estimate, any error up to the guard below
+    uint qb = asuint(q);
+    if ((qb & MANT_MASK) == 0u || ((qb >> 23) & 0xFFu) - 67u > 120u)
+        return softDivBits(a, b);                       // power of two (uneven spacing) or out of the band
+    // q*b = p + e exactly (Veltkamp split with 4097 = 2^12 + 1, Dekker product)
+    float t = 4097.0f * q, qh = t - (t - q), ql = q - qh;
+    float s = 4097.0f * fb, bh = s - (s - fb), bl = fb - bh;
+    float p = q * fb;
+    float e = ((qh * bh - p) + qh * bl + ql * bh) + ql * bl;
+    float d = fa - p;                                   // exact (Sterbenz) when p is within a factor 2 of a
+    if (!(abs(d) <= 0.25f * abs(fa)))
+        return softDivBits(a, b);                       // estimate far off (or NaN): exact path
+    float r = d - e;                                    // a - q*b with one rounding (relative 2^-24)
+    // z > 0 means |a/b| > |q|. Half an ulp of q times |b| is exact.
+    float z = ((a ^ b) & SIGN_BIT) != 0u ? -r : r;
+    z = (b & SIGN_BIT) != 0u ? -z : z;                  // z = r * sign(b) * sign(q)
+    float ub = asfloat((((qb >> 23) & 0xFFu) - 23u) << 23) * abs(fb);   // ulp(q) * |b|
+    float hb = 0.5f * ub;
+    float hi = hb * asfloat(0x3F800020u), lo = hb * asfloat(0x3F7FFFC0u); // hb * (1 +- 2^-18)
+    uint e0 = qb >> 23;
+    for (int k = 0; k < 3; k++)                         // the hardware is within 2.5 ulp: <= 3 steps
+    {
+        if (z > hi) { qb += 1u; z = z - ub; }
+        else if (z < -hi) { qb -= 1u; z = z + ub; }
+    }
+    if ((qb >> 23) != e0 || (qb & MANT_MASK) == 0u || !(abs(z) < lo))
+        return softDivBits(a, b);                       // binade changed, or too close to call
+    path = 0u;
+    return qb;
+}
+
+public uint crDivDekkerBits(uint a, uint b) { uint p; return crDivDekkerPath(a, b, p); }
+public float crDivDekker(float a, float b) { return asfloat(crDivDekkerBits(asuint(a), asuint(b))); }
+
 public uint softSqrtFastBits(uint a)
 {
     uint path;
@@ -331,7 +421,7 @@ public uint softSqrtFastPath(uint a, out uint path)
     uint rad = (f | HIDDEN) << (odd ? 1u : 0u);         // radicand significand, [2^23, 2^25)
     int half = (int(e) - 127 - (odd ? 1 : 0)) >> 1;
 
-    float s0 = sqrt(asfloat((odd ? 0x40000000u : 0x3F800000u) | f)); // sqrt of [1, 4)
+    float s0 = hwSqrtEstimate(asfloat((odd ? 0x40000000u : 0x3F800000u) | f)); // sqrt of [1, 4)
     uint s = asuint(s0) - 0x3F000000u;                  // candidate significand from the bits
 
     // Correctly rounded s satisfies -s < r <= s with r = rad * 2^23 - s^2
@@ -513,7 +603,7 @@ bool logSpecial(uint a, out float r)
     return false;
 }
 
-public float softLog(float x)
+public float softLogRational(float x)
 {
     float r;
     if (logSpecial(asuint(x), r))
@@ -525,7 +615,7 @@ public float softLog(float x)
     return k * asfloat(0x3F317180u) - ((hfsq - (sR + k * asfloat(0x3717F7D1u))) - f);
 }
 
-public float softLog2(float x)
+public float softLog2Rational(float x)
 {
     float r;
     if (logSpecial(asuint(x), r))
@@ -535,6 +625,165 @@ public float softLog2(float x)
     float l = log1pReduced(f, hfsq, sR);                // ln(1 + f)
     return k + l * asfloat(0x3FB8AA3Bu);
 }
+
+
+// ---- Round 4: log, log2 and pow by table reduction, no division.
+//
+// x = 2^k * m, m in [1, 2); the top 6 bits of m pick m_i (cell midpoint, but
+// exactly 1 and 2 at the two ends so that log x near 1 has no cancellation).
+// d = m - m_i is exact (Sterbenz) and r = d * c_i with c_i = RN(1/m_i) has a
+// relative error of about 2^-23, small because |r| <= 1/64. Cells with
+// m >= 1.42 use m/2 and k + 1, so the table value log(m_i/2) is small where x
+// is just below a power of two. log(m_i) and log2(m_i) are stored as float
+// pairs (hi, lo). log1p(r) is the degree-5 Taylor polynomial.
+static const uint LOG_M[64] = {
+    0x3F800000u, 0x3F830000u, 0x3F850000u, 0x3F870000u, 0x3F890000u, 0x3F8B0000u, 0x3F8D0000u, 0x3F8F0000u,
+    0x3F910000u, 0x3F930000u, 0x3F950000u, 0x3F970000u, 0x3F990000u, 0x3F9B0000u, 0x3F9D0000u, 0x3F9F0000u,
+    0x3FA10000u, 0x3FA30000u, 0x3FA50000u, 0x3FA70000u, 0x3FA90000u, 0x3FAB0000u, 0x3FAD0000u, 0x3FAF0000u,
+    0x3FB10000u, 0x3FB30000u, 0x3FB50000u, 0x3FB70000u, 0x3FB90000u, 0x3FBB0000u, 0x3FBD0000u, 0x3FBF0000u,
+    0x3FC10000u, 0x3FC30000u, 0x3FC50000u, 0x3FC70000u, 0x3FC90000u, 0x3FCB0000u, 0x3FCD0000u, 0x3FCF0000u,
+    0x3FD10000u, 0x3FD30000u, 0x3FD50000u, 0x3FD70000u, 0x3FD90000u, 0x3FDB0000u, 0x3FDD0000u, 0x3FDF0000u,
+    0x3FE10000u, 0x3FE30000u, 0x3FE50000u, 0x3FE70000u, 0x3FE90000u, 0x3FEB0000u, 0x3FED0000u, 0x3FEF0000u,
+    0x3FF10000u, 0x3FF30000u, 0x3FF50000u, 0x3FF70000u, 0x3FF90000u, 0x3FFB0000u, 0x3FFD0000u, 0x40000000u
+};
+static const uint LOG_C[64] = {
+    0x3F800000u, 0x3F7A232Du, 0x3F76603Eu, 0x3F72B9D6u, 0x3F6F2EB7u, 0x3F6BBDB3u, 0x3F6865ACu, 0x3F652598u,
+    0x3F61FC78u, 0x3F5EE95Cu, 0x3F5BEB62u, 0x3F5901B2u, 0x3F562B81u, 0x3F53680Du, 0x3F50B6A0u, 0x3F4E168Au,
+    0x3F4B8728u, 0x3F4907DAu, 0x3F46980Cu, 0x3F443730u, 0x3F41E4BCu, 0x3F3FA030u, 0x3F3D6910u, 0x3F3B3EE7u,
+    0x3F392144u, 0x3F370FBBu, 0x3F3509E7u, 0x3F330F63u, 0x3F311FD4u, 0x3F2F3ADEu, 0x3F2D602Bu, 0x3F2B8F6Au,
+    0x3F29C84Au, 0x3F280A81u, 0x3F2655C4u, 0x3F24A9CFu, 0x3F23065Eu, 0x3F216B31u, 0x3F1FD80Au, 0x3F1E4CADu,
+    0x3F1CC8E1u, 0x3F1B4C70u, 0x3F19D723u, 0x3F1868C8u, 0x3F17012Eu, 0x3F15A025u, 0x3F144581u, 0x3F12F114u,
+    0x3F11A2B4u, 0x3F105A38u, 0x3F0F177Au, 0x3F0DDA52u, 0x3F0CA29Cu, 0x3F0B7034u, 0x3F0A42F8u, 0x3F091AC7u,
+    0x3F07F781u, 0x3F06D905u, 0x3F05BF37u, 0x3F04A9FAu, 0x3F039930u, 0x3F028CC0u, 0x3F01848Eu, 0x3F000000u
+};
+static const uint LOG_TH[64] = {
+    0x00000000u, 0x3CBDC8D8u, 0x3D1CF43Eu, 0x3D5A16ECu, 0x3D8B29B7u, 0x3DA8D83Au, 0x3DC61A2Fu, 0x3DE2F2A4u,
+    0x3DFF648Au, 0x3E0DB957u, 0x3E1B8FE1u, 0x3E29372Fu, 0x3E36B07Fu, 0x3E43FD03u, 0x3E511DE1u, 0x3E5E1434u,
+    0x3E6AE10Bu, 0x3E77856Eu, 0x3E82012Du, 0x3E882C60u, 0x3E8E44C6u, 0x3E944AD1u, 0x3E9A3EEDu, 0x3EA02184u,
+    0x3EA5F2FDu, 0x3EABB3B9u, 0x3EB16418u, 0xBEABDFBBu, 0xBEA64F05u, 0xBEA0CDA1u, 0xBE9B5B3Cu, 0xBE95F784u,
+    0xBE90A22Bu, 0xBE8B5AE6u, 0xBE86216Bu, 0xBE80F573u, 0xBE77AD6Fu, 0xBE6D89EEu, 0xBE637FDEu, 0xBE598EC3u,
+    0xBE4FB620u, 0xBE45F57Fu, 0xBE3C4C6Cu, 0xBE32BA76u, 0xBE293F2Fu, 0xBE1FDA2Du, 0xBE168B08u, 0xBE0D515Cu,
+    0xBE042CC6u, 0xBDF639CCu, 0xBDE442C0u, 0xBDD273B2u, 0xBDC0CBF1u, 0xBDAF4AD2u, 0xBD9DEFADu, 0xBD8CB9DFu,
+    0xBD77518Eu, 0xBD557797u, 0xBD33E4A8u, 0xBD129799u, 0xBCE31E97u, 0xBCA19549u, 0xBC412245u, 0x00000000u
+};
+static const uint LOG_TL[64] = {
+    0x00000000u, 0x2FFAB623u, 0xB0402854u, 0xB0EE68E4u, 0x316A37AEu, 0xAF79E7C1u, 0xB11CE64Eu, 0x3175BC74u,
+    0xB1624154u, 0xB1AD0986u, 0x2E747BA0u, 0x30E86D0Eu, 0x31633A44u, 0x31241922u, 0xAE6A54E8u, 0xB1BD2733u,
+    0x31B4FBB9u, 0x31BDC593u, 0xB234B2FCu, 0xB1CA36A5u, 0x30B4CCFEu, 0xB2421796u, 0xB1ACF055u, 0x31D0D4FCu,
+    0xB2288876u, 0xB20BAA59u, 0xB2546387u, 0x324372E0u, 0x30F469E2u, 0xB1757A32u, 0x32141EEFu, 0x3148DB2Bu,
+    0xB250EB8Du, 0xB23ACFB7u, 0xB1EC2C5Cu, 0x321D9397u, 0xB11B9FFDu, 0x31F2B76Cu, 0xB15E01EEu, 0x318A431Cu,
+    0xB16112CCu, 0xB1B38FE9u, 0xB128898Eu, 0x3039F663u, 0xB11436B2u, 0xB133251Au, 0xB1C86814u, 0x306E046Bu,
+    0x31A61C60u, 0xB0428448u, 0xAFDE2592u, 0xAF31BC38u, 0xB1740E3Fu, 0xB159791Du, 0xB0FA3DCCu, 0x316B9AAAu,
+    0xAC570F80u, 0x30F04EF0u, 0x30D2B44Au, 0xB0F8D184u, 0xB0414AAFu, 0xAFB30198u, 0xAEE228AAu, 0x00000000u
+};
+static const uint LOG2_TH[64] = {
+    0x00000000u, 0x3D08E68Fu, 0x3D626FD6u, 0x3D9D517Fu, 0x3DC8C50Bu, 0x3DF39761u, 0x3E0EE68Du, 0x3E23B550u,
+    0x3E383A17u, 0x3E4C76E8u, 0x3E606DB6u, 0x3E74205Fu, 0x3E83C857u, 0x3E8D602Eu, 0x3E96D888u, 0x3EA03232u,
+    0x3EA96DF0u, 0x3EB28C7Fu, 0x3EBB8E96u, 0x3EC474E4u, 0x3ECD4012u, 0x3ED5F0C4u, 0x3EDE8797u, 0x3EE70525u,
+    0x3EEF69FFu, 0x3EF7B6B4u, 0x3EFFEBCDu, 0xBEF7F631u, 0xBEEFEEC5u, 0xBEE7FD73u, 0xBEE021C3u, 0xBED85B40u,
+    0xBED0A979u, 0xBEC90C00u, 0xBEC1826Du, 0xBEBA0C56u, 0xBEB2A95Au, 0xBEAB5917u, 0xBEA41B2Fu, 0xBE9CEF47u,
+    0xBE95D506u, 0xBE8ECC16u, 0xBE87D424u, 0xBE80ECDEu, 0xBE742BEAu, 0xBE669E39u, 0xBE593012u, 0xBE4BE0E6u,
+    0xBE3EB025u, 0xBE319D46u, 0xBE24A7C3u, 0xBE17CF19u, 0xBE0B12CAu, 0xBDFCE4AFu, 0xBDE3DA94u, 0xBDCB0658u,
+    0xBDB26713u, 0xBD99FBE7u, 0xBD81C3F8u, 0xBD537CE2u, 0xBD23D504u, 0xBCE91D7Eu, 0xBC8B510Fu, 0x00000000u
+};
+static const uint LOG2_TL[64] = {
+    0x00000000u, 0xB0AECCBFu, 0xB05EAA94u, 0xB036038Fu, 0x31646336u, 0xB16805A5u, 0xB18AAD48u, 0xB14F8116u,
+    0xB1B10FD8u, 0x316FCE1Cu, 0x31DD94DFu, 0x3169CD4Au, 0xB189F9FFu, 0xB256E0F9u, 0xB16C9954u, 0xB19C9F77u,
+    0xB16CDA53u, 0x318CEF75u, 0xB1B02098u, 0xB251F4DEu, 0xB1DC3B9Au, 0xB1D01C17u, 0x321E7903u, 0xB25C5A78u,
+    0xB23BDC9Bu, 0xB24D71DEu, 0xB1AF800Du, 0x319FDC0Fu, 0x3129E475u, 0xB08D6896u, 0x31C3A04Au, 0x3230B97Fu,
+    0x323D67E5u, 0xB2124DD4u, 0x3273EE03u, 0xB26BBF19u, 0xB2198627u, 0xB1D6AF1Du, 0xB1D2BAF3u, 0xB0AACFB8u,
+    0xB152F87Bu, 0xB21D5270u, 0xAF8966A2u, 0x3141678Bu, 0x30B27B26u, 0x31D2CEEFu, 0xB197D534u, 0x31EC3814u,
+    0x3193044Bu, 0x2FBC831Fu, 0xB0EE37CDu, 0xB1D5BFDDu, 0x31E79259u, 0x3078BBA7u, 0xB1370F1Cu, 0x30CA8907u,
+    0xB1406715u, 0x2FF59853u, 0x3086AF2Cu, 0x308822CEu, 0x30CA88FBu, 0xAF92273Fu, 0xAF028291u, 0x00000000u
+};
+
+// r and p with log1p(r) ~ r + p, the index i, and the exponent k.
+void logTable(uint a, out float r, out float p, out uint i, out float k)
+{
+    uint m;
+    int e;
+    unpackNormalized(a, m, e);
+    uint f = m & MANT_MASK;
+    i = f >> 17u;
+    float d = asfloat(0x3F800000u | f) - asfloat(LOG_M[i]);   // exact
+    r = d * asfloat(LOG_C[i]);
+    p = (r * r) * (-0.5f + r * (asfloat(0x3EAAAAABu) + r * (-0.25f + r * asfloat(0x3E4CCCCDu))));
+    k = float(e + (i >= 27u ? 1 : 0));
+}
+
+public float softLog(float x)
+{
+    float res;
+    if (logSpecial(asuint(x), res))
+        return res;
+    float r, p, k;
+    uint i;
+    logTable(asuint(x), r, p, i, k);
+    float small = ((k * asfloat(0x3717F7D1u) + asfloat(LOG_TL[i])) + p) + r;
+    // k * ln2_hi is exact; Fast2Sum with it and log(m_i)_hi (|k ln2| >= |T| or k = 0)
+    // so that only the last addition rounds a large value.
+    float big = k * asfloat(0x3F317180u), th = asfloat(LOG_TH[i]);
+    float hi = big + th;
+    return hi + (((big - hi) + th) + small);
+}
+
+public float softLog2(float x)
+{
+    float res;
+    if (logSpecial(asuint(x), res))
+        return res;
+    float r, p, k;
+    uint i;
+    logTable(asuint(x), r, p, i, k);
+    float th = asfloat(LOG2_TH[i]);
+    float hi = k + th;
+    return hi + (((k - hi) + th) + (asfloat(LOG2_TL[i]) + (r + p) * asfloat(0x3FB8AA3Bu)));
+}
+
+// 2^(hi + lo) for |hi| < 200, |lo| small; below 2^-126 -> +0, overflow -> inf.
+uint exp2DF(float hi, float lo)
+{
+    float n = floor(hi + 0.5f);
+    float f = (hi - n) + lo;                            // hi - n is exact
+    float q = 1.0f + f * (asfloat(0x3F317218u) + f * (asfloat(0x3E75FDF0u) + f * (asfloat(0x3D635847u)
+            + f * (asfloat(0x3C1D955Bu) + f * (asfloat(0x3AAEC3FFu) + f * (asfloat(0x39218489u)
+            + f * asfloat(0x377FE5FEu)))))));
+    uint qb = asuint(q);
+    int ef = int((qb >> 23) & 0xFFu) + int(n);
+    if (ef <= 0)
+        return 0u;
+    if (ef >= 255)
+        return EXP_INF;
+    return (qb & MANT_MASK) | (uint(ef) << 23);
+}
+
+// |x|^y for positive finite |x| (bits ax) and finite y, through
+// log2|x| = Lhi + Llo and y * Lhi = P + E (Dekker's exact product).
+uint powCore(uint ax, float y)
+{
+    float r, p, k;
+    uint i;
+    logTable(ax, r, p, i, k);
+    float th = asfloat(LOG2_TH[i]);
+    float lhi = k + th;
+    float llo = ((k - lhi) + th) + (asfloat(LOG2_TL[i]) + (r + p) * asfloat(0x3FB8AA3Bu)); // Fast2Sum: |k| >= |th| or k = 0
+    float P = y * lhi;
+    if (!(abs(P) < 200.0f))
+        return ((asuint(P) & SIGN_BIT) != 0u) ? 0u : EXP_INF;
+    // Exact error of y * lhi, only where every partial product stays normal.
+    uint ey = (asuint(y) >> 23) & 0xFFu, el = (asuint(lhi) >> 23) & 0xFFu;
+    float E = 0.0f;
+    if (ey - 67u <= 120u && el - 67u <= 120u)
+    {
+        float t = 4097.0f * y, yh = t - (t - y), yl = y - yh;
+        float u = 4097.0f * lhi, lh = u - (u - lhi), ll = lhi - lh;
+        E = ((yh * lh - P) + yh * ll + yl * lh) + yl * ll;
+    }
+    return exp2DF(P, E + y * llo);
+}
+
+public float softPow(float x, float y) { return powImpl<1>(x, y); }
+public float softPowRational(float x, float y) { return powImpl<0>(x, y); }
 
 // atan(x): Cephes atanf reduction and polynomial.
 public float softAtan(float x)
@@ -598,7 +847,7 @@ public float softAtan2(float y, float x)
 
 // x^y = 2^(y * log2|x|) with C99-style special cases. Deterministic; the
 // relative error grows with |y * log2 x| (see RULES.md).
-public float softPow(float x, float y)
+float powImpl<let TABLE_POW : int>(float x, float y)
 {
     uint bx = asuint(x), by = asuint(y);
     uint ax = bx & ABS_MASK, ay = by & ABS_MASK;
@@ -629,6 +878,10 @@ public float softPow(float x, float y)
         return asfloat((yneg ? 0u : EXP_INF) | rsign);
     if (xneg && !yInt)
         return asfloat(QNAN);
-    float t = y * softLog2(asfloat(ax));
-    return asfloat(withSign(asuint(softExp2(t)), rsign));
+    if (TABLE_POW == 0)
+    {
+        float t = y * softLog2Rational(asfloat(ax));
+        return asfloat(withSign(asuint(softExp2(t)), rsign));
+    }
+    return asfloat(withSign(powCore(ax, y), rsign));
 }

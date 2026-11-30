@@ -22,11 +22,11 @@ public static class Erosion
 
     public sealed record Outcome(uint[] Heights, uint[] LastArea, double Ms, int[] Rounds, double RouteMs);
 
-    public static Outcome Gpu(GpuDevice dev, int log2W, int steps)
+    public static Outcome Gpu(GpuDevice dev, int log2W, int steps, bool basins = false)
     {
         int w = 1 << log2W, n = w * w;
         uint g = Groups(n);
-        using var d = new Depressions(dev);
+        using var d = new Depressions(dev) { UseBasins = basins };
         ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
         ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
         ulong T(string e) => dev.Pipeline(terr, e);
@@ -46,7 +46,8 @@ public static class Erosion
             double before = d.GpuUs;
             var pcr = new KernelParams((uint)n, 0, 0, (uint)log2W);
             d.Run([new(T("t_init"), [h, hk, wA], pcr, g)]);
-            d.Relax(0, hk, ref wA, ref wB, log2W);
+            if (basins) d.FillBasins(hk, wA, log2W, out _);
+            else d.Relax(0, hk, ref wA, ref wB, log2W);
             d.Run([new(T("t_flat_init"), [wA, dA, lab], pcr, g)]);
             d.Relax(1, wA, ref dA, ref dB, log2W);
             d.Run([new(T("t_receiver"), [wA, dA, rcv, exit], pcr, g)]);
@@ -128,21 +129,22 @@ public static class Erosion
 
     static int Same(uint[] a, uint[] b) { int s = 0; for (int i = 0; i < a.Length; i++) if (a[i] == b[i]) s++; return s; }
 
-    public static string Report(GpuDevice dev, IReadOnlyDictionary<(int, int), Outcome> cpu, Action<string> log)
+    public static string Report(GpuDevice dev, IReadOnlyDictionary<(int, int), Outcome> cpu, Action<string> log, bool[]? methods = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |");
-        sb.AppendLine("|---|---|---|---|---|---|---|");
+        sb.AppendLine("| map | fill | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|");
         foreach (var ((lg, steps), c) in cpu)
+        foreach (bool basins in methods ?? [false])
         {
-            log($"  erosion {1 << lg}² x{steps} on {dev.Info.Name}");
-            var g = Gpu(dev, lg, steps);
+            log($"  erosion {1 << lg}² x{steps} on {dev.Info.Name}{(basins ? " (basins)" : "")}");
+            var g = Gpu(dev, lg, steps, basins);
             int n = 1 << (2 * lg);
             string C(uint[] x, uint[] y) => Same(x, y) == x.Length ? "=" : $"{Same(x, y)}/{x.Length}";
             var h0 = Depressions.HeightsCpu(lg, 0xF10Au, 8);
             double mean = 0, maxd = 0;
             for (int i = 0; i < n; i++) { double dd = F(c.Heights[i]) - h0[i]; mean += dd; maxd = Math.Max(maxd, Math.Abs(dd)); }
-            sb.AppendLine($"| {1 << lg}² | {steps} | {C(g.Heights, c.Heights)} / {C(g.LastArea, c.LastArea)} | {g.Ms:F0} ({g.RouteMs / g.Ms * 100:F0}% routing) | {g.Ms / steps:F1} | {string.Join(",", g.Rounds)} | mean {mean / n:E2}, max {maxd:E2} |");
+            sb.AppendLine($"| {1 << lg}² | {(basins ? "Borůvka basins" : "tile relaxation")} | {steps} | {C(g.Heights, c.Heights)} / {C(g.LastArea, c.LastArea)} | {g.Ms:F0} ({g.RouteMs / g.Ms * 100:F0}% routing) | {g.Ms / steps:F1} | {string.Join(",", g.Rounds)} | mean {mean / n:E2}, max {maxd:E2} |");
         }
         return sb.ToString();
     }

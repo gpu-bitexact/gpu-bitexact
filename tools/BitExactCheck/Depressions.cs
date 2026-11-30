@@ -19,7 +19,12 @@ public sealed class Depressions : IDisposable
     readonly ulong _prim, _terr;
     readonly List<GpuBuffer> _temps = new();
     readonly GpuBuffer _ctl;
+    ulong _basins;
     public double GpuUs;
+    /// <summary>Fill by basin merging (Borůvka) and label by min-hooking
+    /// (shaders/basins.slang) instead of tile relaxation; the device must have
+    /// been opened with 64-bit buffer atomics.</summary>
+    public bool UseBasins;
 
     public Depressions(GpuDevice dev)
     {
@@ -33,6 +38,11 @@ public sealed class Depressions : IDisposable
 
     ulong T(string e) => _dev.Pipeline(_terr, e);
     ulong Pr(string e) => _dev.Pipeline(_prim, e);
+    ulong Bn(string e)
+    {
+        if (_basins == 0) _basins = _dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv")));
+        return _dev.Pipeline(_basins, e);
+    }
     static uint Groups(int n) => (uint)((n + WG - 1) / WG);
 
     public GpuBuffer Temp(long words, MemoryKind kind = MemoryKind.DeviceOnly)
@@ -134,13 +144,90 @@ public sealed class Depressions : IDisposable
         return result;
     }
 
+    // ------------------------------------------------- basin merging (Borůvka)
+
+    GpuBuffer[]? _bnTemps;
+    int _bnN;
+
+    /// <summary>W keys into <paramref name="W"/> by basin merging; returns the
+    /// Borůvka rounds; <paramref name="jumps"/> = pointer-jumping rounds.</summary>
+    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps)
+    {
+        int n = 1 << (2 * log2W), N = n + 1;
+        if (_bnTemps is null || _bnN != n)
+        {
+            _bnN = n;
+            _bnTemps = [Temp(n), Temp(n), Temp(n), Temp(2L * N), Temp(2L * n), Temp(2L * N), Temp(2L * N), Temp(2L * N)];
+        }
+        var t = _bnTemps;
+        GpuBuffer rA = t[0], rB = t[1], cb = t[2], bs = t[3], cc = t[4], sl = t[5], pA = t[6], pB = t[7];
+        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        uint g = Groups(n), gN = Groups(N);
+        Run([new(Bn("bn_rcv"), [hk, rA], pc, g)]);
+        jumps = JumpSelf(ref rA, ref rB, n);
+        var steps = new List<GpuDevice.Step> { new(Bn("bn_label"), [rA, cb, bs], pc, gN) };
+        int rounds = 0;
+        while (true)
+        {
+            _ctl.AsSpan<uint>()[3] = 0;
+            steps.Add(new(Bn("bn_cache"), [cb, bs, cc, sl], pc, gN));
+            steps.Add(new(Bn("bn_edges"), [hk, cc, null, sl], pc, g));
+            steps.Add(new(Bn("bn_hook"), [sl, cc, pA, _ctl], pc, gN));
+            Run(steps);
+            if (_ctl.AsSpan<uint>()[3] == 0) break;
+            rounds++;
+            GpuBuffer cur = pB, other = pA;
+            steps.Add(new(Bn("bn_mutual"), [pA, pB], pc, gN));
+            while (true)
+            {
+                _ctl.AsSpan<uint>()[3] = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    steps.Add(new(Bn("bn_jump"), [cur, other, null, _ctl], pc, gN));
+                    (cur, other) = (other, cur);
+                }
+                Run(steps);
+                jumps += 4;
+                if (_ctl.AsSpan<uint>()[3] == 0) break;
+            }
+            steps.Add(new(Bn("bn_update"), [cur, bs], pc, gN));   // runs with the next round's first batch
+            if (rounds > 64) throw new InvalidOperationException("basin merging did not finish");
+        }
+        Run([new(Bn("bn_final"), [hk, cb, bs, W], pc, g)]);
+        return rounds;
+    }
+
+    /// <summary>Equal-W components labelled by their smallest index, by min-hooking.</summary>
+    public int ComponentsBasins(GpuBuffer W, GpuBuffer P, GpuBuffer Q, int log2W)
+    {
+        int n = 1 << (2 * log2W);
+        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        uint g = Groups(n);
+        var steps = new List<GpuDevice.Step> { new(Bn("cc_init"), [null, P], pc, g) };
+        int rounds = 0;
+        while (true)
+        {
+            _ctl.AsSpan<uint>()[3] = 0;
+            for (int k = 0; k < 2; k++)
+            {
+                steps.Add(new(Pr("f_copy"), [P, Q], pc, g));
+                steps.Add(new(Bn("cc_hook"), [W, P, Q, _ctl], pc, g));
+                steps.Add(new(Bn("cc_jump"), [Q, P, null, _ctl], pc, g));
+            }
+            Run(steps);
+            rounds += 2;
+            if (_ctl.AsSpan<uint>()[3] == 0) return rounds;
+            if (rounds > 1 << 16) throw new InvalidOperationException("components did not converge");
+        }
+    }
+
     // ------------------------------------------------------------------ result
 
     public sealed class Result
     {
         public uint[] HeightBits = [], W = [], Dist = [], Label = [], Receiver = [], Exit = [], Root = [], Area = [], Stats = [];
         public int FillPasses, DistPasses, LabelPasses, ExitRounds, RootRounds, AccumRounds;
-        public double Us;
+        public double Us, FillUs, DistUs, LabelUs;
     }
 
     public Result RunGpu(int log2W, uint seed, uint octaves)
@@ -152,13 +239,22 @@ public sealed class Depressions : IDisposable
         var wA = Temp(n); var wB = Temp(n);
         Run([new(Pr("f_height"), [h], pc, g), new(T("t_init"), [h, hk, wA], pc, g)]);
         var res = new Result();
-        res.FillPasses = Relax(0, hk, ref wA, ref wB, log2W);
+        double t0 = GpuUs;
+        // With basins: FillPasses = Borůvka rounds, LabelPasses = hooking rounds.
+        if (UseBasins) res.FillPasses = FillBasins(hk, wA, log2W, out _);
+        else res.FillPasses = Relax(0, hk, ref wA, ref wB, log2W);
         var W = wA;
+        res.FillUs = GpuUs - t0;
 
         var dA = Temp(n); var dB = Temp(n); var lA = Temp(n); var lB = Temp(n);
         Run([new(T("t_flat_init"), [W, dA, lA], pc, g)]);
+        t0 = GpuUs;
         res.DistPasses = Relax(1, W, ref dA, ref dB, log2W);
-        res.LabelPasses = Relax(2, W, ref lA, ref lB, log2W);
+        res.DistUs = GpuUs - t0;
+        t0 = GpuUs;
+        if (UseBasins) res.LabelPasses = ComponentsBasins(W, lA, lB, log2W);
+        else res.LabelPasses = Relax(2, W, ref lA, ref lB, log2W);
+        res.LabelUs = GpuUs - t0;
 
         var rcv = Temp(n); var eA = Temp(n); var eB = Temp(n);
         Run([new(T("t_receiver"), [W, dA, rcv, eA], pc, g)]);
@@ -381,22 +477,24 @@ public sealed class Depressions : IDisposable
 
     static int Same(uint[] a, uint[] b) { int s = 0; for (int i = 0; i < a.Length; i++) if (a[i] == b[i]) s++; return s; }
 
-    public static string Report(GpuDevice dev, Action<string> log, IReadOnlyDictionary<int, Result> cpuCache)
+    public static string Report(GpuDevice dev, Action<string> log, IReadOnlyDictionary<int, Result> cpuCache, bool[]? methods = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |");
-        sb.AppendLine("|---|---|---|---|---|");
+        sb.AppendLine("| map | fill / label | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms total (fill / dist / label) | fill / dist / label passes or rounds, jump rounds (exit / root / area) | lakes |");
+        sb.AppendLine("|---|---|---|---|---|---|");
         foreach (var (lg, cpu) in cpuCache)
-        {
-            int n = 1 << (2 * lg);
-            log($"  depressions {1 << lg}² on {dev.Info.Name}");
-            using var d = new Depressions(dev);
-            var g = d.RunGpu(lg, 0xF10Au, 8);
-            string Cell(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
-            string cmp = string.Join(" / ", new[] { Cell(g.HeightBits, cpu.HeightBits), Cell(g.W, cpu.W), Cell(g.Dist, cpu.Dist), Cell(g.Label, cpu.Label),
-                Cell(g.Receiver, cpu.Receiver), Cell(g.Exit, cpu.Exit), Cell(g.Root, cpu.Root), Cell(g.Area, cpu.Area), Cell(g.Stats, cpu.Stats) });
-            sb.AppendLine($"| {1 << lg}² | {cmp} | {g.Us / 1000:F1} | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
-        }
+            foreach (bool basins in methods ?? [false])
+            {
+                int n = 1 << (2 * lg);
+                log($"  depressions {1 << lg}² on {dev.Info.Name}{(basins ? " (basins)" : "")}");
+                using var d = new Depressions(dev) { UseBasins = basins };
+                var g = d.RunGpu(lg, 0xF10Au, 8);
+                string Cell(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
+                string cmp = string.Join(" / ", new[] { Cell(g.HeightBits, cpu.HeightBits), Cell(g.W, cpu.W), Cell(g.Dist, cpu.Dist), Cell(g.Label, cpu.Label),
+                    Cell(g.Receiver, cpu.Receiver), Cell(g.Exit, cpu.Exit), Cell(g.Root, cpu.Root), Cell(g.Area, cpu.Area), Cell(g.Stats, cpu.Stats) });
+                string method = basins ? "Borůvka basins / min-hooking" : "tile relaxation / tile relaxation";
+                sb.AppendLine($"| {1 << lg}² | {method} | {cmp} | {g.Us / 1000:F1} ({g.FillUs / 1000:F1} / {g.DistUs / 1000:F1} / {g.LabelUs / 1000:F1}) | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
+            }
         return sb.ToString();
     }
 

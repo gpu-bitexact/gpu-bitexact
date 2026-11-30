@@ -71,6 +71,11 @@ switch (cmd)
     case "chunks": ChunksCmd(); break;
     case "erosion": ErosionCmd(); break;
     case "cputerrain": CpuTerrainCmd(); break;
+    case "features": Features(); break;
+    case "fmaprobe": FmaProbe(); break;
+    case "logulp": Out("## Table log vs rational log: all positive normal inputs"); Out(); Out(CpuChecks.LogUlpExhaustive(Console.WriteLine)); break;
+    case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
+    case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;
 }
@@ -140,10 +145,11 @@ void DepressionsCmd()
         using var ctx = new VkContext(api, validation);
         foreach (int i in DeviceIndices(ctx))
         {
-            using var dev = ctx.Open(i);
+            bool basins = opts.ContainsKey("basins");
+            using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
-            Out(Depressions.Report(dev, Console.WriteLine, cache));
+            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [false, true] : [false]));
         }
     }
 }
@@ -189,10 +195,11 @@ void ErosionCmd()
         using var ctx = new VkContext(api, validation);
         foreach (int i in DeviceIndices(ctx))
         {
-            using var dev = ctx.Open(i);
+            bool basins = opts.ContainsKey("basins");
+            using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
-            Out(Erosion.Report(dev, cache, Console.WriteLine));
+            Out(Erosion.Report(dev, cache, Console.WriteLine, basins ? [false, true] : [false]));
         }
     }
 }
@@ -214,6 +221,52 @@ void CpuTerrainCmd()
         var r = d.RunGpu(lg, 0xF10Au, 8);
         return (sw.Elapsed.TotalMilliseconds, r);
     }, Console.WriteLine));
+}
+
+void Features()
+{
+    Out("## Device features relevant to bit-exactness");
+    Out();
+    Out("| device | API | VK_KHR_shader_fma | shaderFmaFloat32 | shaderInt64 | shaderBufferInt64Atomics | VK_KHR_shader_float_controls2 | DenormPreserve32 | DenormFlushToZero32 | RTE32 | SignedZeroInfNanPreserve32 |");
+    Out("|---|---|---|---|---|---|---|---|---|---|---|");
+    using var ctx = new VkContext(apis[^1], validation);
+    foreach (var d in ctx.Devices)
+        Out($"| {d.Name} | {Vk.VersionString(d.ApiVersion)} | {d.Extensions.Contains("VK_KHR_shader_fma")} | {d.ShaderFmaFloat32} | {d.ShaderInt64} | {d.BufferInt64Atomics} | {d.Extensions.Contains("VK_KHR_shader_float_controls2")} | {d.DenormPreserveF32} | {d.DenormFlushToZeroF32} | {d.RoundingRteF32} | {d.SignedZeroInfNanPreserveF32} |");
+    Out();
+}
+
+void FmaProbe()
+{
+    Out("## OpFmaKHR probe (VK_KHR_shader_fma; second-generation baseline)");
+    Out();
+    using var ctx = new VkContext(apis[^1], validation);
+    foreach (var info in ctx.Devices)
+    {
+        if (!info.ShaderFmaFloat32) { Out($"- {info.Name}: VK_KHR_shader_fma / shaderFmaFloat32 not available"); continue; }
+        using var dev = ctx.Open(info.Index, new DeviceOptions(ShaderFma: true));
+        ulong module = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "fma.precise.spv")));
+        static uint Canon(float v) => float.IsNaN(v) ? 0x7FC00000u : BitConverter.SingleToUInt32Bits(v);
+        static float F(uint b) => BitConverter.UInt32BitsToSingle(b);
+        static bool Tiny(float v) { uint m = BitConverter.SingleToUInt32Bits(v) & 0x7FFFFFFFu; return m != 0 && m < 0x00800000u; }
+        static uint Lane(float a, float b, float c)
+        {
+            float r = MathF.FusedMultiplyAdd(a, b, c);
+            return Tiny(a) || Tiny(b) || Tiny(c) || (BitConverter.SingleToUInt32Bits(r) & 0x7FFFFFFFu) < 0x00800000u ? 0xFFFFFFFFu : Canon(r);
+        }
+        Out("- " + ExhaustiveRun.Run(dev, module, "x_fma", ["fma(x, h1, h2)", "fma(h1, h2, x)", "markDiv(x, h) in safe band", "markDiv(h, x) in safe band"], x =>
+        {
+            float a = F(x), b = F(BitExact.Cpu.Hash.Pcg(x)), c = F(BitExact.Cpu.Hash.Pcg(x ^ 0x9E3779B9u));
+            uint p0 = BitExact.Cpu.Hash.Pcg(x), p1 = BitExact.Cpu.Hash.Pcg(x ^ 0x85EBCA6Bu);
+            uint d0 = ExhaustiveRun.InSafeBand(x, p0) ? BitExact.Cpu.SoftMath.SoftDivBits(x, p0) : 0u;
+            uint d1 = ExhaustiveRun.InSafeBand(p1, x) ? BitExact.Cpu.SoftMath.SoftDivBits(p1, x) : 0u;
+            return new BitExact.Cpu.U4(Lane(a, b, c), Lane(b, c, a), d0, d1);
+        }, Console.WriteLine));
+        Runner.BenchFilter = ["b_div_hw", "b_div_normal", "b_div_mark"];
+        var res = Runner.Bench(Vk.VersionString(apis[^1]), dev, [("precise", module)], 1u << 22, repeats, 5);
+        double hw = res.First(r => r.Kernel == "b_div_hw").MedianUs;
+        Out($"- {info.Name}, 64-step division chains: " + string.Join(", ", res.Select(r => $"{r.Kernel} {r.MedianUs:F1} µs (×{r.MedianUs / hw:F2})")));
+    }
+    Out();
 }
 
 void SlangCpu()
@@ -295,10 +348,11 @@ void Probe()
         foreach (int i in DeviceIndices(ctx))
         {
             using var dev = ctx.Open(i);
-            foreach (var (v, lint) in new[] { ("precise", true), ("default", true), ("default", false) })
+            // The audit build (precise + -DBX_AUDIT) keeps the exempted estimates out of line.
+            foreach (var (v, lint) in new[] { ("audit", true), ("precise", true), ("default", true), ("default", false) })
             {
                 var r = DeviceProbe.Run(dev, Shaders.Load(v), lint);
-                string name = lint ? v : $"{v} (lint off)";
+                string name = v == "audit" ? "precise + -DBX_AUDIT" : v == "precise" ? "precise (estimates inlined)" : lint ? v : $"{v} (lint off)";
                 Out($"| {Vk.VersionString(api)} | {dev.Info.Name} | {name} | {(r.Passed ? "PASS" : "FAIL")} | {r.Reason} | {r.ElapsedMs:F1} |");
             }
         }
@@ -469,6 +523,11 @@ void Exhaustive()
             Out("- " + ExhaustiveRun.Run(dev, module, "x_fast", ["softDivFast(x, pcg(x))", "softDivFast(pcg(x'), x)", "softSqrtFast(x)"], ExhaustiveRun.FastRef, Console.WriteLine));
         if (sets.Contains("divn"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_divn", ["softDivNormal(x, pcg(x))", "softDivNormal(pcg(x'), x)", "softDivRcp(x, pcg(x))", "softDivRcp(pcg(x'), x)"], ExhaustiveRun.DivNRef, Console.WriteLine));
+        if (sets.Contains("det"))
+        {
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_det", ["detRcp(x)", "detSqrt(x)", "detRsqrt(x)", "detDiv(x, h)"], ExhaustiveRun.DetRef, Console.WriteLine));
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_det2", ["detDiv(h, x)", "crDivDekker(x, h)", "crDivDekker(h, x)"], ExhaustiveRun.Det2Ref, Console.WriteLine));
+        }
         if (sets.Contains("transc"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_transc", ["softExp(x)", "softLog(x)", "softAtan2(x, h)", "softPow(x, h)"], null, Console.WriteLine));
     }

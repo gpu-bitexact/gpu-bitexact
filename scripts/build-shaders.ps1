@@ -1,10 +1,15 @@
-# Compiles shaders/kernels.slang, primitives.slang, terrain.slang and selftest.slang into
+# Compiles shaders/kernels, primitives, terrain, selftest and fma (.slang) into
 # one SPIR-V module per floating-point variant. Output goes to shaders/bin/ (git-ignored).
 #
 #   default     : slangc -fp-mode default          (no NoContraction; drivers may fuse)
 #   fast        : slangc -fp-mode fast
 #   precise     : slangc -fp-mode precise          (NoContraction on every float op)
 #   precise-dp  : precise + -denorm-mode-fp32 preserve (SPIR-V DenormPreserve 32)
+#   audit       : precise + -DBX_AUDIT (the hardware estimates stay out of line,
+#                 so the SPIR-V audit can exempt exactly them; not for timing)
+#
+# selftest is always compiled with -DBX_AUDIT: its kernel runs once, and the
+# device self-test refuses a module that does not pass the audit.
 #
 # slangc is taken from $env:SLANGC, else $env:VULKAN_SDK\Bin, else PATH.
 param([string]$Slangc = $env:SLANGC)
@@ -26,16 +31,32 @@ $variants = [ordered]@{
     'fast'       = @('-fp-mode', 'fast')
     'precise'    = @('-fp-mode', 'precise')
     'precise-dp' = @('-fp-mode', 'precise', '-denorm-mode-fp32', 'preserve')
+    'audit'      = @('-fp-mode', 'precise', '-DBX_AUDIT')
 }
 
 & $Slangc -v
-foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest')) {
+foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
         $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'shaders/lib'),
                   '-target', 'spirv', '-fvk-use-entrypoint-name') + $variants[$name] + @('-o', $spv)
+        if ($src -eq 'selftest' -and $name -ne 'audit') { $args += '-DBX_AUDIT' }
         & $Slangc @args
         if ($LASTEXITCODE -ne 0) { throw "slangc failed for $src / $name" }
         Write-Host "built $spv"
     }
 }
+
+# Audit fixtures: shaders that must fail tools/BitExactCheck `audit` (precise),
+# and one control that passes with precise and fails without it.
+$auditOut = Join-Path $out 'audit'
+New-Item -ItemType Directory -Force $auditOut | Out-Null
+foreach ($f in Get-ChildItem (Join-Path $root 'shaders/audit/*.slang')) {
+    foreach ($mode in @('precise', 'default')) {
+        if ($mode -eq 'default' -and $f.BaseName -notlike 'good_*') { continue }
+        $spv = Join-Path $auditOut "$($f.BaseName).$mode.spv"
+        & $Slangc $f.FullName -target spirv -fvk-use-entrypoint-name -fp-mode $mode -o $spv
+        if ($LASTEXITCODE -ne 0) { throw "slangc failed for $($f.Name)" }
+    }
+}
+Write-Host "built audit fixtures in $auditOut"

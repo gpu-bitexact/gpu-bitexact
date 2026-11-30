@@ -1,3 +1,282 @@
+# Report, round 4 (2026-11-30)
+
+**Answer.** Basin merging (Borůvka on the basin graph, 64-bit integer
+atomics) replaces the iterative depression fill and gives the same bits as
+Planchon–Darboux and priority-flood: on the 4096² map 9 rounds instead of 224
+relaxation passes; with min-hooking for the lake labels, the whole depression
+pipeline drops from 587 to 224 ms on the RTX 3080 Ti and from 17.3 to 7.1 s on
+the AMD iGPU, and a 4096² erosion step from 277 to 163 ms and
+from 8,974 to 5,681 ms, with every output identical. The flat distances (still
+a relaxation) are now most of the time. A second, "det" tier of division,
+reciprocal and square roots from + − × only is deterministic across devices
+(all 2^32 inputs) but not correctly rounded (≤ 3 ulp), and it is barely
+cheaper than the correctly rounded tier (×6.5 vs ×7.0 for division on NVIDIA,
+×9.6 vs ×9.8 on AMD), so the cr tier stays the recommendation. A float-only
+Dekker division is now exact (proof in RULES.md §4, all 2^32 dividends and
+divisors checked) but costs ×17.8 / ×23.8. `VK_KHR_shader_fma` exists on the
+RTX 3080 Ti only; there `OpFmaKHR` matches the CPU's fused multiply-add bit for
+bit and an exact FMA division costs ×2.0: a second-generation baseline for
+devices that have it, kept apart from the library. The SPIR-V check is now a
+whitelist audit that catches every deliberately broken shader we wrote. log,
+log2 and pow by table reduction without division are much more accurate
+(log ≤ 1 ulp with 99.98% exact over all normal inputs; pow ≤ 1 ulp where the
+round-2 version had 84); log is 1.8× faster than before on AMD (pow 1.2×
+slower), but log and pow are 4–5× slower on NVIDIA (2^22 threads), where the
+tables end up in per-thread local memory.
+
+Ideas for this round came partly from an outside review; each one was
+measured or checked against the specification before it went in (summary of
+what held at the end of this section). Same machine and tools as rounds 1–3,
+API 1.4. Raw output: `results/2026-11-30-round4-*.md`.
+
+## R4.1 Two tiers: `cr` (correctly rounded) and `det` (deterministic)
+
+`shaders/lib/bx_detmath.slang` (C# mirror `src/BitExact/Cpu/DetMath.cs`).
+`detRcp`, `detDiv`, `detSqrt`, `detRsqrt` use only + − ×, comparisons and
+integer bit operations: the significand is mapped to [1, 2) (or [1, 4) for
+square roots), a degree-2 minimax seed is refined by two Newton steps with
+fixed bracketing (every float op NoContraction), and the exponent is assembled
+with integer arithmetic. Contract, for every input: subnormal inputs count as
+zero, results below 2^-126 become ±0, NaN → 0x7FC00000, ±0 and ±inf as in
+IEEE. Within that contract the output is a function of the input bits alone,
+so every device gives the same bits; it is not the correctly rounded value.
+
+[measured] All 2^32 inputs (divisions: every bit pattern as one operand, the
+other hashed), GPU vs CPU mirror: 0 mismatches on NVIDIA and AMD
+(`round4-exhaustive.md`). Error against the correctly rounded result, all
+2^32 inputs (`round4-detulp.md`):
+
+| function | inputs counted | exact | 1 ulp | 2 ulp | 3 ulp | max |
+|---|---|---|---|---|---|---|
+| `detRcp(x)` | 4,227,858,434 | 57.6% | 41.4% | 0.97% | 0 | 2 |
+| `detSqrt(x)` | 2,130,706,432 | 55.1% | 42.4% | 2.53% | 0.012% | 3 |
+| `detRsqrt(x)` | 2,130,706,432 | 61.9% | 37.8% | 0.33% | 0 | 2 |
+| `detDiv(x, h)` | 3,171,028,677 | 51.6% | 45.0% | 3.45% | 0.015% | 3 |
+
+Cost, 64-step dependent chains, precise, API 1.4, relative to the hardware
+instruction (`round4-bench.md`; `detRcp` is timed as `a · detRcp(b)` against
+`a / b`):
+
+| function | tier | NVIDIA 3080 Ti | AMD iGPU |
+|---|---|---|---|
+| `detDiv` | det, ≤ 3 ulp | ×6.50 | ×9.62 |
+| `detRcp` (·a) | det, ≤ 2 ulp | ×4.90 | ×6.25 |
+| `detSqrt` | det, ≤ 3 ulp | ×6.65 | ×9.70 |
+| `detRsqrt` | det, ≤ 2 ulp | ×7.16 | ×10.17 |
+| `softDivNormal` | cr, normal operands and quotient | ×7.00 | ×9.81 |
+| `softDivFast` | cr, all inputs | ×7.88 | ×11.34 |
+| `softSqrtFast` | cr, all inputs | ×6.08 | ×9.93 |
+| `crDivDekker` | cr, all inputs (R4.2) | ×17.85 | ×23.84 |
+| `softDiv` | cr, integer only | ×36.0 | ×40.1 |
+
+The det tier was expected at ×2.5–3.5. It is not: two Newton steps, the
+range reduction and the integer exponent work cost about as much as the cr
+tier's hardware estimate plus exact integer correction, and `detSqrt` is even
+slower than `softSqrtFast` on NVIDIA. Only `detRcp` is clearly cheaper, where
+a reciprocal is enough. Naming: `soft*` and `cr*` are correctly rounded
+(0.5 ulp; the cr tier is unchanged), `det*` are deterministic only; RULES.md
+§4 lists the domains.
+
+## R4.2 Dekker division: safe band, fallback, proof
+
+`crDivDekker` (`bx_softmath.slang`): hardware estimate q, Veltkamp split with
+4097, Dekker's exact product q·b = p + e, Sterbenz-exact a − p (guarded by
+|a − p| ≤ |a|/4), residual r = (a − p) − e with one rounding, at most three
+one-ulp steps, and a strict acceptance test with a margin of 2^-18 of half an
+ulp; outside the band (|a|, |b|, |a/b| in 2^±60), at powers of two, if the
+binade changes or the test fails: the exact integer division. The argument is
+in RULES.md §4: in the band every partial product is a normal float (≥ 2^-107)
+and below 2^62, so the product is exact; the computed residual is within
+2^-20 of half an ulp of the true one, below the margin, so an accepted
+quotient is the correctly rounded one whatever the hardware estimate was.
+[measured] All 2^32 dividends and all 2^32 divisors (other operand hashed):
+0 mismatches against the integer division on NVIDIA and AMD; 16.8% of the
+inputs are in the band, and in the band 0.0004% need the fallback. It is
+exact but costs ×17.8 / ×23.8, more than `softDivFast` (×7.9 / ×11.3); the
+×4.8 measured in round 3 was the float residual without the checks that make
+it exact. Not enabled by default; `softDivFast` stays the division to use.
+
+## R4.3 `VK_KHR_shader_fma`
+
+Queried with this repository's own Vulkan bindings
+(`vkEnumerateDeviceExtensionProperties`, `vkGetPhysicalDeviceFeatures2`;
+`round4-features.md`):
+
+| device | VK_KHR_shader_fma | shaderFmaFloat32 | shaderInt64 | shaderBufferInt64Atomics |
+|---|---|---|---|---|
+| RTX 3080 Ti, 610.74 | yes | yes | yes | yes |
+| AMD iGPU, 26.11.2 | no | no | yes | yes |
+| lavapipe 26.3.1 | no | no | yes | yes |
+
+On NVIDIA (`shaders/fma.slang`, `OpFmaKHR` through `spirv_asm`;
+`round4-fma.md`): `fma(x, h1, h2)` and `fma(h1, h2, x)` for all 2^32 x are
+bit-identical to the CPU's `MathF.FusedMultiplyAdd`, where operands and result
+are normal (NVIDIA flushes subnormals). A Markstein division (reciprocal
+estimate, two FMA refinements, then an exact choice among q − 1, q, q + 1 by
+the smallest FMA residual) is correctly rounded for all 2^32 dividends and
+divisors whose exponents stay within ±100, at ×2.0 the hardware division
+(`softDivNormal` ×5.3 in the same run). That is the second-generation
+baseline: worth having where the extension exists, not usable as a common
+denominator today, so it is not part of the library.
+
+## R4.4 Depressions by basin merging
+
+`shaders/basins.slang`, host side `Depressions.FillBasins` /
+`ComponentsBasins`. D8 descent to pits and edge cells by pointer jumping;
+basins rooted on the map edge form the ocean node; Borůvka rounds with
+64-bit keys (spill level in the high word, a unique edge index in the low
+word) chosen by 64-bit atomic min, mutual pairs broken by the smaller id,
+pointer jumping with path maxima; W = max(h, basin level). Lake labels by
+min-hooking with double buffers (no plain load races an atomic). Correctness
+argument in RULES.md §10. Flats keep the breadth-first distance to the nearest
+draining cell (unchanged tile relaxation), so receivers, outlets and drainage
+area are the same as before; a hashed tie-break would also be deterministic
+but would route water differently.
+
+[measured] (`round4-depressions-4096.md`, `-1024.md`):
+
+| map | device | fill / label | all 9 outputs vs CPU | total ms | fill ms | dist ms | label ms | fill / dist / label rounds |
+|---|---|---|---|---|---|---|---|---|
+| 4096² | 3080 Ti | relaxation | = | 587.4 | 167.5 | 131.4 | 254.1 | 224 / 168 / 160 |
+| 4096² | 3080 Ti | Borůvka / hooking | = | 223.5 | 50.9 | 124.7 | 15.4 | 9 / 168 / 16 |
+| 4096² | AMD iGPU | relaxation | = | 17,317 | 4,682 | 4,075 | 7,347 | 224 / 168 / 160 |
+| 4096² | AMD iGPU | Borůvka / hooking | = | 7,137 | 1,398 | 4,086 | 424 | 9 / 168 / 16 |
+| 1024² | 3080 Ti | Borůvka / hooking | = | 15.6 | 2.4 | 9.7 | 1.0 | 6 / 48 / 14 |
+| 1024² | AMD iGPU | Borůvka / hooking | = | 165.3 | 31.6 | 73.2 | 14.6 | 6 / 48 / 14 |
+
+The 9 outputs are heights, W, flat distance, labels, receivers, outlets, D8
+roots, drainage area and per-lake statistics, against priority-flood +
+breadth-first search on the CPU (83,532 lakes; largest 1,597,243 cells).
+lavapipe, 1024²: all 9 outputs identical with both methods, 1,859 → 680 ms
+(`round4-depressions-1024-lavapipe.md`). The erosion step uses `softDivFast`;
+the erosion numbers below are from the shipping build with the estimates
+inlined (R4.5).
+
+Erosion, 4096², 3 implicit steps, heights and drainage area identical to the
+C# mirror after every step (`round4-erosion-4096.md`):
+
+| device | fill | ms per step | routing share |
+|---|---|---|---|
+| 3080 Ti | relaxation | 277 | 97% |
+| 3080 Ti | Borůvka | 163 | 95% |
+| AMD iGPU | relaxation | 8,974 | 95% |
+| AMD iGPU | Borůvka | 5,681 | 92% |
+
+## R4.5 SPIR-V whitelist audit
+
+`src/BitExact/SpirvAudit.cs` replaces the five-instruction check: every
+float-producing instruction reachable from the entry points must be on a
+whitelist (exact by the Vulkan specification; add/sub/mul only with
+NoContraction); everything else that can change float bits or depend on
+scheduling is reported (list in RULES.md §2), as are `RelaxedPrecision`,
+`FPFastMathMode` with flags (decoration 40) and `FPFastMathDefault` (execution
+mode 6028; the review's "4028" is a different number). The library's two
+hardware estimates are exempt per function, which needs them out of line:
+`-DBX_AUDIT` marks them `[noinline]`. Shipping builds leave that out, because
+drivers honour SPIR-V `DontInline`: a real call made `softDivFast` ×3.7
+slower on NVIDIA (3351 vs 920 µs; AMD unchanged). [measured]
+(`round4-audit.md`): 8 broken fixtures (dot, `/`, `%` on floats, `lerp`,
+`min`/`max` on floats, `smoothstep`, `sqrt`, subgroup sum), the clean fixture
+compiled without precise, a clean module with injected `RelaxedPrecision` or
+`FPFastMathMode` AllowContract, the hardware-math test kernels and the
+inlined production build are rejected; every module of the repository built
+with `-DBX_AUDIT` and the clean fixture with `FPFastMathMode` None pass. The
+audit found one real problem: a signed `%` (OpSRem) in the tile index of
+`terrain.slang`, now unsigned. The device probe now runs the audit
+(`round4-probe.md`: audit build passes on both GPUs; inlined and `default`
+builds are refused before dispatch).
+
+## R4.6 log, log2, pow by table reduction
+
+x = 2^k·m; the top 6 bits of m pick m_i (cell midpoints, exactly 1 and 2 at
+the ends); d = m − m_i is exact, r = d·RN(1/m_i), |r| ≤ 1/64 after folding
+m ≥ 1.42 to m/2; log(m_i) and log2(m_i) as (hi, lo) float pairs; log1p(r) by a
+degree-5 polynomial; Fast2Sum on the large terms. pow: log2|x| as a
+double-float, Dekker's exact product with y, and 2^(hi + lo). No division
+anywhere. The round-2 versions stay as `softLogRational`, `softLog2Rational`,
+`softPowRational`.
+
+Accuracy against double precision rounded to float (Slang CPU build, which
+is bit-identical to both GPUs for all 2^32 inputs of softLog and softPow;
+`round4-logulp.md`, `round4-cpu.md`):
+
+| function | inputs | max ulp | exact |
+|---|---|---|---|
+| `softLog` (table) | all 2,130,706,432 positive normals | 1 | 99.983% |
+| `softLogRational` | all positive normals | 1 | 99.369% |
+| `softLog2` (table) | all positive normals | 1 | 99.977% |
+| `softLog2Rational` | all positive normals | 2 | 99.318% |
+| `softPow` (table) | x ∈ [0.5, 2], y ∈ [−8, 8] / x ∈ [1e-3, 1e3], y ∈ [−4, 4] / x ∈ [e^-80, e^80], y ∈ [−1, 1] | 1 / 1 / 1 | |
+| `softPowRational` | the same three | 9 / 42 / 84 | |
+
+Cost relative to the hardware instruction (`round4-bench.md`):
+
+| function | NVIDIA 3080 Ti | AMD iGPU |
+|---|---|---|
+| `softLog` (table) | ×104 | ×14.3 |
+| `softLogRational` | ×19.8 | ×25.4 |
+| `softPow` (table) | ×108 | ×20.3 |
+| `softPowRational` | ×26.2 | ×16.7 |
+
+On AMD the table removes the division and is 1.8× faster. On NVIDIA it is
+5× slower: Slang lowers a dynamically indexed `static const` array to a
+function-local array that is filled in each invocation, and NVIDIA keeps it in
+local memory (up to 1.5 KB per thread for the six tables); moving the tables to
+module-level `static` did not help. Which variant to use is a choice between
+accuracy and NVIDIA speed; both are deterministic, but every machine must use
+the same one. A way to get the tables into constant memory without a buffer
+binding is an open question.
+
+## R4.7 Self-test summary, scope
+
+`tools/SelfTest -- --json f --md f [--bench]` writes a per-device summary:
+model, vendor and device id, driver, API version, the float-controls
+properties, `VK_KHR_shader_fma` and 64-bit atomics, the audit and probe
+results and, with `--bench`, the software/hardware cost ratios
+(`round4-selftest.md`, `round4-selftest.json`). README and RULES now state the
+scope: Vulkan SPIR-V with NoContraction; not WebGPU/WGSL.
+
+[measured] `--bench` on this machine (2^20 threads × 64 calls; the
+bench of R4.1 uses 2^22 threads on NVIDIA):
+
+| device | softDivFast | softDiv | detDiv | softSqrtFast | softSin | softExp | softLog | softPow |
+|---|---|---|---|---|---|---|---|---|
+| RTX 3080 Ti | ×7.43 | ×27.3 | ×6.03 | ×5.89 | ×5.23 | ×5.69 | ×9.24 | ×105 |
+| AMD iGPU | ×11.3 | ×40.1 | ×9.62 | ×9.93 | ×9.37 | ×8.58 | ×14.3 | ×20.3 |
+
+The table `softLog` costs ×9.2 on NVIDIA with 2^20 threads but ×104 with
+2^22: the per-thread tables are local memory, so the cost depends on how much
+of it stays in cache; `softPow` (more tables, more registers) is ×105 either
+way. Both GPUs pass the probe with the audit build.
+
+## R4.8 The outside review, item by item
+
+| idea | verdict |
+|---|---|
+| det tier from + − × at ×2.5–3.5 | **partly**: deterministic across devices (all 2^32 inputs), ≤ 3 ulp; but ×6.5–10, barely cheaper than the cr tier |
+| Dekker division at ×4.78 as an exact method | **no**: the ×4.8 version is not exact; the exact one (proved, checked) is ×17.8 / ×23.8 |
+| `VK_KHR_shader_fma` on NVIDIA, FMA division ~×2 | **yes** on the RTX 3080 Ti (bit-identical FMA, exact division ×2.0); not on AMD or lavapipe, so only as a second-generation baseline |
+| the 5-instruction SPIR-V check has gaps | **yes**; replaced by the whitelist audit; it found an OpSRem in our own code |
+| subgroup ops, FMix, SmoothStep, RelaxedPrecision must be refused | **yes**, all caught now |
+| FPFastMathMode as "4028" | **wrong number**: decoration 40; the execution mode FPFastMathDefault is 6028; both are checked |
+| basin merging (Borůvka, 64-bit atomic min) for depressions | **yes**: identical outputs, 9 rounds, 2.6× (NVIDIA) and 2.4× (AMD) faster pipeline |
+| table log/log2, (hi, lo) tables for pow | **yes for accuracy** (pow 84 → 1 ulp), **mixed for speed** (AMD: log 1.8× faster, pow 1.2× slower; NVIDIA: 4–5× slower) |
+| self-test summary in a standard format | **done** (JSON and Markdown) |
+| rules hold for Vulkan SPIR-V + NoContraction only, not WGSL | **yes**, stated in README and RULES |
+
+## Open questions after round 4
+
+- Flat distances are now the largest part of the depression pipeline (56% on
+  NVIDIA, 57% on AMD at 4096²); an exact breadth-first distance with fewer
+  passes (larger tiles, a coarse-to-fine start, or a frontier list).
+- Constant tables in SPIR-V that drivers keep in constant memory (a Private
+  variable with a constant initializer, or a specialization), to make the
+  table log fast on NVIDIA.
+- On devices with `VK_KHR_shader_fma`: an FMA tier for division, sqrt and the
+  polynomials, checked by the probe, with the current tier as the fallback.
+
+---
+
 # Report, round 3 (2026-11-30)
 
 **Answer.** Depression handling (filled surface, lakes, outlets, catchments),

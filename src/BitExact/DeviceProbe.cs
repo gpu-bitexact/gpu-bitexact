@@ -81,8 +81,8 @@ public static class DeviceProbe
         return digest == ExpectedDigest;
     }
 
-    /// <summary>Lints <paramref name="spirv"/> (every contractible float op must carry
-    /// NoContraction), runs the probe kernel and compares with the CPU.
+    /// <summary>Audits <paramref name="spirv"/> (see <see cref="SpirvAudit"/>), runs the
+    /// probe kernel and compares with the CPU.
     /// <paramref name="lint"/> = false exists only for experiments.</summary>
     public static ProbeResult Run(GpuDevice device, byte[] spirv, bool lint = true)
     {
@@ -90,9 +90,16 @@ public static class DeviceProbe
         var lanes = new int[4];
         if (!CpuReferenceOk(out ulong cpuDigest))
             return new(false, $"CPU reference digest 0x{cpuDigest:X16} != pinned 0x{ExpectedDigest:X16}", lanes, 0);
-        var info = SpirvInfo.Parse(spirv);
-        if (lint && !info.FullyNoContraction)
-            return new(false, $"SPIR-V has {info.FloatOps - info.NoContractionOnFloatOps} float ops without NoContraction", lanes, 0);
+        if (lint)
+        {
+            // Whitelist audit of everything the probe entry point can reach
+            // (SpirvAudit): NoContraction, no unlisted float instructions, no
+            // relaxed-precision or fast-math flags, hardware estimates only in
+            // the two exempted library helpers.
+            var audit = SpirvAudit.Run(spirv, entryPoints: ["probe"]);
+            if (!audit.Ok)
+                return new(false, "SPIR-V audit: " + audit.Summary, lanes, 0);
+        }
 
         ulong module = device.LoadModule(spirv);
         ulong pipe = device.Pipeline(module, "probe");

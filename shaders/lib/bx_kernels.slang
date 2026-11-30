@@ -7,6 +7,7 @@ module bx_kernels;
 import bx_hash;
 import bx_noise;
 import bx_softmath;
+import bx_detmath;
 
 float f(uint bits) { return asfloat(bits); }
 uint u(float x) { return asuint(x); }
@@ -82,6 +83,12 @@ public uint4 kSoftFast(uint4 v)
 public uint4 kTransc(uint4 v)
 {
     return uint4(u(softExp(f(v.x))), u(softLog(f(v.y))), u(softAtan2(f(v.z), f(v.w))), u(softPow(f(v.y), f(v.z))));
+}
+
+// Round 4 comparison: table log2 and the round-2 rational log, log2 and pow.
+public uint4 kLogCmp(uint4 v)
+{
+    return uint4(u(softLog2(f(v.y))), u(softLogRational(f(v.y))), u(softLog2Rational(f(v.y))), u(softPowRational(f(v.y), f(v.z))));
 }
 
 // Fixed-point noise. Input: x = cell x, y = cell y, z = frac x | frac y << 16,
@@ -273,6 +280,49 @@ public uint4 dDiv<let MODE : int>(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+public uint4 bDivDekker(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = crDivDekker(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+// det tier chains
+public uint4 bDetDiv(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = detDiv(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDetRcp(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = a * detRcp(q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDetSqrt(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = detSqrt(q + a);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bRsqrtHw(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = rsqrt(q + a) + a;
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDetRsqrt(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = detRsqrt(q + a) + a;
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 public uint4 bSqrtFast(uint i, uint iters, uint seed)
 {
     float a = benchA(i, seed), q = a;
@@ -336,6 +386,21 @@ public uint4 bPowSoft(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+// round-2 versions (division inside log), for comparison
+public uint4 bLogRat(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softLogRational(q + a);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bPowRat(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softPowRational(a, q * 0.25f + 0.5f);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 // ------------------------------------------------------------- exhaustive
 
 public uint4 xUnary(uint bits)
@@ -366,6 +431,23 @@ public uint4 xDivN(uint bits)
     uint r0 = c0 ? softDivRcpPath(a0, b0, p2) : 0u;
     uint r1 = c1 ? softDivRcpPath(a1, b1, p3) : 0u;
     return uint4(n0, n1, r0, r1);
+}
+
+// det tier on every bit pattern: 1/x, sqrt x, 1/sqrt x, x / h.
+public uint4 xDet(uint bits)
+{
+    return uint4(detRcpBits(bits), detSqrtBits(bits), detRsqrtBits(bits), detDivBits(bits, pcg(bits)));
+}
+
+// h / x (det), and the Dekker division with x as dividend and as divisor;
+// w = paths of the two Dekker lanes (diagnostic).
+public uint4 xDet2(uint bits)
+{
+    uint p0, p1;
+    uint h = pcg(bits ^ 0x9E3779B9u);
+    uint d0 = crDivDekkerPath(bits, pcg(bits), p0);
+    uint d1 = crDivDekkerPath(h, bits, p1);
+    return uint4(detDivBits(h, bits), d0, d1, p0 | (p1 << 2u));
 }
 
 // Every bit pattern through exp and log; atan2 and pow with the second operand
