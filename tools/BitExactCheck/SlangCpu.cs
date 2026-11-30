@@ -67,7 +67,7 @@ public sealed unsafe class SlangCpuLib : IDisposable
         Path = path;
         _lib = NativeLibrary.Load(path);
         var abi = (delegate* unmanaged<int>)NativeLibrary.GetExport(_lib, "bx_abi_version");
-        if (abi() != 2) throw new InvalidOperationException($"{path}: unexpected ABI version");
+        if (abi() != 3) throw new InvalidOperationException($"{path}: unexpected ABI version");
         _run = (delegate* unmanaged<int, U4*, U4*, int, uint, uint, uint, int>)NativeLibrary.GetExport(_lib, "bx_run");
         _runOff = (delegate* unmanaged<int, U4*, U4*, int, uint, uint, uint, uint, int>)NativeLibrary.GetExport(_lib, "bx_run_at");
     }

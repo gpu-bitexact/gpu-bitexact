@@ -63,6 +63,23 @@ public static class ExhaustiveRun
 
     static uint Lane(U4 v, int k) => k switch { 0 => v.X, 1 => v.Y, 2 => v.Z, _ => v.W };
 
+    /// <summary>The contract of softDivNormal / softDivRcp: operands and quotient normal.</summary>
+    public static bool InContract(uint a, uint b)
+    {
+        uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+        if (ea - 1u >= 254u || eb - 1u >= 254u) return false;
+        int exp = (int)ea - (int)eb + ((a & 0x7FFFFFu) < (b & 0x7FFFFFu) ? 126 : 127);
+        return (uint)(exp - 1) < 254u;
+    }
+
+    public static U4 DivNRef(uint bits)
+    {
+        uint a0 = bits, b0 = Hash.Pcg(bits), a1 = Hash.Pcg(bits ^ 0x9E3779B9u), b1 = bits;
+        uint n0 = InContract(a0, b0) ? SoftMath.SoftDivBits(a0, b0) : 0u;
+        uint n1 = InContract(a1, b1) ? SoftMath.SoftDivBits(a1, b1) : 0u;
+        return new(n0, n1, n0, n1);
+    }
+
     public static U4 FastRef(uint bits) =>
         new(SoftMath.SoftDivBits(bits, Hash.Pcg(bits)), SoftMath.SoftDivBits(Hash.Pcg(bits ^ 0x9E3779B9u), bits), SoftMath.SoftSqrtBits(bits), 0);
 }

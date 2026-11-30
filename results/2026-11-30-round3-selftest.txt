@@ -1,0 +1,9 @@
+CPU reference: OK
+SPIR-V: selftest.precise.spv, every float op NoContraction
+
+#  device                               type       driver                 api      denormals  verdict
+0  NVIDIA GeForce RTX 3080 Ti           discrete   610.74                 1.4.341  may flush  YES: bit-identical to the CPU reference
+1  AMD Radeon(TM) Graphics              integrated 26.11.2 (AMD propriet… 1.4.315  can keep   YES: bit-identical to the CPU reference
+2  llvmpipe (LLVM 23.1.5, 256 bits)     cpu        Mesa 26.3.1 (git-f367… 1.4.363  may flush  PASS, software implementation: a third reference, not evidence for GPUs
+
+2 device(s) can be used for bit-exact results; use the CPU path elsewhere.

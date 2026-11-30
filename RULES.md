@@ -115,6 +115,8 @@ expressions in the same order with binary32 floats.
 | `softExp2` | split x = n + f, degree-7 Taylor polynomial for 2^f, exponent added as an integer; results below 2^-126 flushed to +0 by design | ≤1 ulp on [-126, 128) | identical for **all 2^32 inputs** (precise variant) |
 | `softDivFastBits` | significands as floats in [1, 2) / [1, 4); hardware `/` gives an estimate whose bits are the candidate; exact remainder `num·2^23 − q·mb` in wrapping 32-bit arithmetic; one one-ulp correction; anything else (specials, subnormal operand or result, estimate still off) falls back to `softDivBits` | identical to `softDivBits`, i.e. correctly rounded | identical for **all 2^32 dividends** and **all 2^32 divisors** (the other operand hashed) on both GPUs |
 | `softSqrtFastBits` | same scheme with `sqrt` on a radicand in [1, 4) and the exact test −s < N − s² ≤ s | identical to `softSqrtBits` | identical for **all 2^32 inputs** on both GPUs |
+| `softDivNormalBits` | `softDivFast` without the range tests, for callers that guarantee normal operands and a normal quotient (`divInContract`); the rare estimate that is still off keeps the exact slow path | correctly rounded within the contract; outside it unspecified but still device-independent | identical to `softDivBits` wherever the contract holds, for **all 2^32 dividends** and **all 2^32 divisors** on both GPUs |
+| `softDivRcpBits` | the same with the estimate `n · (1/d)` from the hardware reciprocal and two correction steps | as above | as above |
 | `softExp` | fdlibm-style x = n·ln2 + r with two-part ln 2, Taylor degree 7, 2^n on the exponent bits; below 2^-126 → +0 | ≤1 ulp on [-87, 88] | identical for **all 2^32 inputs** |
 | `softLog`, `softLog2` | integer split into 2^k·(1+f), fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp over all normal inputs (log) | identical for **all 2^32 inputs** (log) |
 | `softAtan`, `softAtan2` | Cephes `atanf` reduction (uses `softDivFast`) and polynomial; C99 special cases for zeros and infinities; signs set on the bits | ≤3 ulp (atan2, exponents ±20) | identical for 2^32 pairs (every bit pattern as y, x hashed) |
@@ -150,6 +152,48 @@ repacking around one hardware instruction), not the fallback: stubbing the
 fallback out changed nothing. Against a hardware division that is
 itself correctly rounded (AMD with DenormPreserve, 2.8× the default
 division), `softDivFast` is about 4×.
+
+**Round 3: where the time goes, and the floor.** [measured] Dependent
+64-step chains, precise, API 1.4, cost relative to hardware `a / (q + b)`:
+
+| variant | NVIDIA | AMD |
+|---|---|---|
+| hardware `a / b`, then unpack + repack the bits (not exact) | ×2.6 | ×3.2 |
+| estimate on the significands, repack (no residual; not exact) | ×3.5 | ×4.1 |
+| + exact integer residual and one correction, no check (not exact) | ×4.9 | ×7.7 |
+| the same with the candidate clamped to 24 bits (not exact) | ×5.1 | ×7.9 |
+| float-only residual (Dekker, no FMA), one correction (not exact) | ×4.8 | ×8.3 |
+| `softDivNormal`: + check and exact fallback (exact within its contract) | ×6.6 | ×9.8 |
+| `softDivRcp`: reciprocal estimate, two corrections (exact within its contract) | ×7.6 | ×12.2 |
+| `softDivFast`: + range tests (exact for all inputs) | ×7.2 | ×11.3 |
+| `softDiv`: integer long division (exact for all inputs) | ×28.0 | ×40.1 |
+
+- Only rearranging bits around one hardware division (unpack the exponent
+  and significand, repack sign, exponent and significand: no remainder at
+  all) already costs ×2.6 on NVIDIA and ×3.2 on AMD. The hardware division
+  only has to be within 2.5 ulp, so drivers emit a short sequence; anything
+  exact needs at least that estimate, an exact residual, a comparison and
+  the repacking.
+- The exact integer residual (one 32 × 32-bit multiply, a subtraction, one
+  correction) brings the floor to ×4.9 on NVIDIA and ×7.7 on AMD without any range
+  test or fallback. On AMD RDNA the 32-bit integer multiply is a quarter-rate
+  instruction, which is why AMD is further from the target; clamping the
+  candidate to 24 bits so a 24-bit multiply could be used did not help.
+- Dropping the range tests (`softDivNormal`) saves 8–13%; the reciprocal
+  estimate is slower than the division estimate on both GPUs (it needs a
+  second correction step).
+- A float-only residual (Dekker's error-free product with Veltkamp
+  splitting, no FMA, one correction) runs at ×4.8 on NVIDIA and ×8.3 on AMD.
+  It is not exact as written (a 2.5-ulp estimate needs up to three
+  correction steps, and the exactness of the residual would need a proof for
+  every exponent range), so it is only a measurement of the float path.
+
+So ≤5× is out of reach on AMD for any method that computes an exact integer
+residual; on NVIDIA the residual alone already sits at the limit, so the
+exactness check would have to be free, or the float residual would need a
+proof and more correction steps.
+Use `softDivNormal` where the operands are known to be normal, `softDivFast`
+otherwise, and prefer multiplying by exact constants.
 
 **Why floats for sin and exp2.** Once add, sub, mul and floor are exact (§2),
 any function built from them is exact too, so a polynomial is enough. Guards
@@ -306,7 +350,84 @@ SlangCpu.cs`). Built by `scripts/build-cpu.ps1`. [measured]
 Recommendation: generate the CPU path from Slang for new code, keep the C#
 mirror for the core noise, and let CI compare GPU, Slang-CPU and C#.
 
-## 10. Trust, but check at run time
+**Headless servers without a GPU.** [measured] The depression pipeline
+(fill, flats, labels, receivers, drainage area) on the 4096² map:
+
+| implementation | threads | W / dist / label / receivers / area identical | ms (of which heights) |
+|---|---|---|---|
+| hand C# (priority-flood, BFS) | 1–16 | (reference) | 7043 |
+| Slang CPU (in-place sweeps) | 1 | = / = / = / = / = | 94705 (9650) |
+| Slang CPU (in-place sweeps) | 8 | = / = / = / = / = | 21367 (1450) |
+| Slang CPU (in-place sweeps) | 16 | = / = / = / = / = | 16628 (894) |
+| lavapipe running the GPU kernels | 16 (llvmpipe) | = / = / = / = / = | 79148 wall (78936 device) |
+
+Recommendation: on a server without a GPU, run pointwise and float-heavy work whose rounding must match (noise, erosion) through the Slang CPU build or the C# mirror on all cores. For the global fixed points use the best sequential algorithm (priority-flood, breadth-first search, topological accumulation): the result is defined independently of the algorithm, so it is the same bits, and here it was the fastest. Keep lavapipe for CI and as a reference: it runs the identical SPIR-V, but was about 5× slower than the Slang CPU build.
+
+## 10. Iterative algorithms: compute a fixed point, not a schedule
+
+A parallel iteration is reproducible if its result does not depend on the
+order of the updates. That holds whenever the algorithm is the unique fixed
+point of a monotone operator built from exact operations, because then every
+schedule that runs to convergence (Jacobi, in-place Gauss–Seidel, tiles in
+shared memory, chunks in any order, any number of threads) lands on the same
+values. `shaders/lib/bx_terrain.slang` uses four:
+
+| step | update | why the fixed point is unique |
+|---|---|---|
+| depression fill | W(c) = max(h(c), min over neighbours W(n)); map edge W = h; start at +inf | W only decreases and stays ≥ the minimal filled surface F; a cell above F would need a path of cells above F to the edge, where W = h ≤ F (proof in REPORT.md R3.1) |
+| flat distance | 0 at cells with a lower neighbour or on the edge, else min(d(n) + 1) over equal-height neighbours | breadth-first distance; values are lengths of real paths, so they only decrease towards it |
+| flat label | min(label(n)) over equal-height neighbours, start at the own index | the smallest index in the component |
+| drainage area | A(c) = 1 + Σ A(d) over donors d | the receiver graph is a forest, so the linear system has one solution; values only increase towards it |
+
+Heights are compared as order-preserving integer keys (`hkey`), so `min` and
+`max` are exact and −0 < +0 is defined (SPIR-V `FMin`/`FMax` leave signed
+zeros to the implementation). [measured] 1024² and 4096² fBm maps: filled
+surface, flat distances, labels, receivers, outlets, D8 roots, per-lake
+statistics and drainage area identical on NVIDIA, AMD and lavapipe to a CPU
+reference that uses **different algorithms** (priority-flood, breadth-first
+search, sequential topological accumulation); the Slang CPU build running
+in-place sweeps on 1, 8 and 16 threads (different numbers of sweeps each time) gives the same bits.
+
+Where the algorithm is not a fixed point, fix the schedule instead. The
+implicit stream-power step (Braun & Willett 2013; `e_*` in
+`shaders/terrain.slang`) gives every cell an affine map h' = a + b·h'(receiver);
+the maps are composed in synchronous pointer-jumping rounds, so which values
+are multiplied and added, and in which order, is determined by the receiver
+tree alone. The CPU mirror runs the same rounds. sqrt(A) and the divisions
+use the exact software versions. [measured] 1024² × 10 steps and 4096² × 3 steps: heights and drainage area identical on NVIDIA, AMD, lavapipe (1024²) and the C# mirror after every run; 12 composition rounds per step.
+
+## 11. Chunks, margins and infinite worlds
+
+Split the work by the reach of each step's dependencies:
+
+- **Pointwise** (fixed-point noise, any function of the global integer cell):
+  margin 0. A chunk computes exactly the cells it owns from their global
+  coordinates. [measured] the chunked pipeline below computes its heights
+  per chunk and matches the whole map.
+- **Stencils** (D8 receivers, slopes, an explicit erosion step): margin =
+  stencil radius × number of steps; receivers need 1 cell of W and dist.
+  Proof: a cell's output reads only inputs within that radius, the operations
+  are deterministic, so identical inputs give identical bits.
+- **Global fixed points** (fill, flats, labels, drainage area): no finite
+  margin is enough for a one-shot chunk computation. A river's area at the
+  mouth depends on its source; a lake's level depends on a spill point
+  anywhere along its rim. [measured] on the 4096² map the largest lake has
+  1,597,243 cells and the largest drainage area 4,753,706 cells.
+  What works instead is a halo of **one** cell and repetition: process chunks
+  in any order, each until it is stable with its current halo, and sweep until
+  no chunk changes. By §10 the result is the whole-map fixed point.
+  [measured] 1024² map in chunks of 128², 256², 512² and 1024², in row,
+  reverse, column and random order: W, flat distances, labels, receivers and
+  drainage area identical to the whole map on every device; 2–8 fill sweeps over the chunks.
+
+For an unbounded world this means the hydrology cannot be finalized from a
+bounded neighbourhood. Make the dependency bounded by definition: partition
+the world into fixed hydrological regions (a function of the world seed, not
+of what is loaded), treat region borders as outlets, and run the chunked
+iteration within a region. Every machine then computes the same region from
+the same inputs, in whatever order its chunks arrive.
+
+## 12. Trust, but check at run time
 
 Rules can be broken by a driver update. Ship a self-test:
 
@@ -322,6 +443,8 @@ Rules can be broken by a driver update. Ship a self-test:
   devices was [reported] in VMAFx #3302.
 - Keep a CPU-vs-GPU comparison test for every shader whose output affects
   shared state (world data, simulation). Purely visual shaders are exempt.
+- `tools/SelfTest` prints this verdict for every Vulkan device of a machine
+  (hardware devices that pass, software devices, failures with the reason).
 
 ## Sources
 
@@ -340,3 +463,12 @@ Rules can be broken by a driver update. Ship a self-test:
   integer SPIR-V, matching across NVIDIA and Intel.
 - vidiko/vmafx #3311 and #3302 [reported]: API-version-dependent fusing on
   NVIDIA ≥ 595.71; start-up device probe.
+- O. Planchon, F. Darboux, *A fast, simple and versatile algorithm to fill the
+  depressions of digital elevation models*, Catena 46, 2001 (the iterative fill).
+- R. Barnes, C. Lehman, D. Mulla, *Priority-flood: An optimal
+  depression-filling and watershed-labeling algorithm for digital elevation
+  models*, Computers & Geosciences 62, 2014 (the CPU reference).
+- J. Braun, S. D. Willett, *A very efficient O(n), implicit and parallel method
+  to solve the stream power equation governing fluvial incision and landscape
+  evolution*, Geomorphology 180–181, 2013 (the erosion step).
+- FastFlow, Pacific Graphics 2024 (pointer-jumping flow accumulation).

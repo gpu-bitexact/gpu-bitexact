@@ -194,7 +194,7 @@ public sealed unsafe class GpuDevice : IDisposable
     const uint MaxSequenceSteps = 1024;
     readonly nint _cmd;
     readonly uint _timestampBits;
-    const uint MaxQueries = 512;
+    const uint MaxQueries = 2048;
     readonly Dictionary<(ulong, string), ulong> _pipelines = new();
     readonly List<ulong> _modules = new();
     readonly GpuBuffer _dummy;
@@ -222,6 +222,17 @@ public sealed unsafe class GpuDevice : IDisposable
         _memTypeCount = *(uint*)mp;
         for (int i = 0; i < _memTypeCount; i++)
             _memTypes[i] = (*(uint*)(mp + 4 + i * 8), *(uint*)(mp + 8 + i * 8));
+        uint heapCount = *(uint*)(mp + 260);
+        var heaps = new List<string>();
+        for (int h = 0; h < heapCount; h++)
+        {
+            ulong size = *(ulong*)(mp + 264 + h * 16);
+            uint flags = *(uint*)(mp + 272 + h * 16);
+            var types = Enumerable.Range(0, (int)_memTypeCount).Where(t => _memTypes[t].Heap == h)
+                .Select(t => $"{t}:{((_memTypes[t].Flags & MEM_DEVICE_LOCAL) != 0 ? "D" : "")}{((_memTypes[t].Flags & MEM_HOST_VISIBLE) != 0 ? "V" : "")}{((_memTypes[t].Flags & MEM_HOST_CACHED) != 0 ? "C" : "")}");
+            heaps.Add($"heap {h} {size / (1024 * 1024)} MiB{((flags & 1) != 0 ? " device-local" : "")} [types {string.Join(" ", types)}]");
+        }
+        MemoryLayout = string.Join("; ", heaps);
 
         float prio = 1.0f;
         var qci = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = _family, queueCount = 1, pQueuePriorities = (nint)(&prio) };
@@ -280,6 +291,12 @@ public sealed unsafe class GpuDevice : IDisposable
         _dummy = CreateBuffer(256, MemoryKind.Upload);
     }
 
+    /// <summary>Memory heaps and their types (D device-local, V host-visible, C cached).</summary>
+    public string MemoryLayout { get; }
+
+    /// <summary>Memory type index chosen for <see cref="MemoryKind.DeviceOnly"/> buffers (-1 before the first).</summary>
+    public int DeviceOnlyType { get; private set; } = -1;
+
     public bool HasTimestamps => _timestampBits > 0 && Info.TimestampPeriodNs > 0;
 
     int FindMemoryType(uint bits, uint required, uint preferred)
@@ -296,7 +313,7 @@ public sealed unsafe class GpuDevice : IDisposable
 
     public GpuBuffer CreateBuffer(ulong size, MemoryKind kind)
     {
-        var bci = new VkBufferCreateInfo { sType = ST_BUFFER_CREATE_INFO, size = size, usage = BUFFER_USAGE_STORAGE };
+        var bci = new VkBufferCreateInfo { sType = ST_BUFFER_CREATE_INFO, size = size, usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_INDIRECT };
         ulong buf;
         Check(vkCreateBuffer(_device, &bci, 0, &buf), "vkCreateBuffer");
         VkMemoryRequirements req;
@@ -308,6 +325,7 @@ public sealed unsafe class GpuDevice : IDisposable
             _ => (MEM_DEVICE_LOCAL, 0u),
         };
         int type = FindMemoryType(req.memoryTypeBits, required, preferred);
+        if (kind == MemoryKind.DeviceOnly) DeviceOnlyType = type;
         if (type < 0 && kind == MemoryKind.Upload)
             type = FindMemoryType(req.memoryTypeBits, MEM_HOST_VISIBLE | MEM_HOST_COHERENT, 0);
         if (type < 0) throw new InvalidOperationException($"no memory type for {kind}");
@@ -376,14 +394,19 @@ public sealed unsafe class GpuDevice : IDisposable
     }
 
     /// <summary>One dispatch in a <see cref="RunSequence"/> batch.</summary>
-    public sealed record Step(ulong Pipeline, GpuBuffer?[] Buffers, Cpu.KernelParams Params, uint Groups);
+    /// <remarks>With <paramref name="Indirect"/> set, the group count is read on the
+    /// GPU from the first three words of that buffer (vkCmdDispatchIndirect), so
+    /// earlier steps can decide how much work, if any, later steps do.</remarks>
+    public sealed record Step(ulong Pipeline, GpuBuffer?[] Buffers, Cpu.KernelParams Params, uint Groups, GpuBuffer? Indirect = null);
 
     /// <summary>
     /// Records all steps into one command buffer with a full compute barrier
     /// between consecutive steps, submits once and waits. Returns the GPU time
     /// of the whole batch in microseconds (NaN without timestamps).
+    /// With <paramref name="perStepUs"/> (length = steps), a timestamp is also
+    /// written after every step and the time of each step is returned there.
     /// </summary>
-    public double RunSequence(IReadOnlyList<Step> steps)
+    public double RunSequence(IReadOnlyList<Step> steps, double[]? perStepUs = null)
     {
         if (steps.Count > MaxSequenceSteps) throw new ArgumentOutOfRangeException(nameof(steps));
         Check(vkResetDescriptorPool(_device, _seqPool, 0), "vkResetDescriptorPool");
@@ -401,19 +424,24 @@ public sealed unsafe class GpuDevice : IDisposable
         Check(vkResetCommandBuffer(_cmd, 0), "vkResetCommandBuffer");
         var begin = new VkCommandBufferBeginInfo { sType = ST_COMMAND_BUFFER_BEGIN_INFO, flags = CMD_BUFFER_USAGE_ONE_TIME_SUBMIT };
         Check(vkBeginCommandBuffer(_cmd, &begin), "vkBeginCommandBuffer");
-        if (ts) vkCmdResetQueryPool(_cmd, _queryPool, 0, 2);
-        var barrier = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ, dstAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ };
+        bool each = ts && perStepUs is not null;
+        uint queries = each ? (uint)steps.Count + 2 : 2;
+        if (queries > MaxQueries) throw new ArgumentOutOfRangeException(nameof(steps));
+        if (ts) vkCmdResetQueryPool(_cmd, _queryPool, 0, queries);
+        var barrier = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ, dstAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ | ACCESS_INDIRECT_COMMAND_READ };
         if (ts) vkCmdWriteTimestamp(_cmd, STAGE_TOP_OF_PIPE, _queryPool, 0);
         for (int s = 0; s < steps.Count; s++)
         {
-            if (s > 0) vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_COMPUTE_SHADER, 0, 1, &barrier, 0, 0, 0, 0);
+            if (s > 0) vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_COMPUTE_SHADER | STAGE_DRAW_INDIRECT, 0, 1, &barrier, 0, 0, 0, 0);
             var st = steps[s];
             vkCmdBindPipeline(_cmd, PIPELINE_BIND_POINT_COMPUTE, st.Pipeline);
             ulong set = sets[s];
             vkCmdBindDescriptorSets(_cmd, PIPELINE_BIND_POINT_COMPUTE, _pipeLayout, 0, 1, &set, 0, null);
             var pc = st.Params;
             vkCmdPushConstants(_cmd, _pipeLayout, SHADER_STAGE_COMPUTE, 0, 16, &pc);
-            vkCmdDispatch(_cmd, st.Groups, 1, 1);
+            if (st.Indirect is null) vkCmdDispatch(_cmd, st.Groups, 1, 1);
+            else vkCmdDispatchIndirect(_cmd, st.Indirect.Handle, 0);
+            if (each) vkCmdWriteTimestamp(_cmd, STAGE_BOTTOM_OF_PIPE, _queryPool, (uint)s + 2);
         }
         if (ts) vkCmdWriteTimestamp(_cmd, STAGE_BOTTOM_OF_PIPE, _queryPool, 1);
         var toHost = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE, dstAccessMask = ACCESS_HOST_READ };
@@ -424,9 +452,13 @@ public sealed unsafe class GpuDevice : IDisposable
         Check(vkQueueSubmit(_queue, 1, &submit, 0), "vkQueueSubmit");
         Check(vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
         if (!ts) return double.NaN;
-        ulong* stamps = stackalloc ulong[2];
-        Check(vkGetQueryPoolResults(_device, _queryPool, 0, 2, 16, stamps, 8, QUERY_RESULT_64 | QUERY_RESULT_WAIT), "vkGetQueryPoolResults");
+        var stamps = new ulong[queries];
+        fixed (ulong* sp = stamps)
+            Check(vkGetQueryPoolResults(_device, _queryPool, 0, queries, (nuint)(queries * 8), sp, 8, QUERY_RESULT_64 | QUERY_RESULT_WAIT), "vkGetQueryPoolResults");
         ulong mask = _timestampBits >= 64 ? ulong.MaxValue : (1UL << (int)_timestampBits) - 1;
+        if (each)
+            for (int s = 0; s < steps.Count; s++)
+                perStepUs![s] = ((stamps[s + 2] - stamps[s == 0 ? 0 : s + 1]) & mask) * Info.TimestampPeriodNs / 1000.0;
         return ((stamps[1] - stamps[0]) & mask) * Info.TimestampPeriodNs / 1000.0;
     }
 

@@ -115,7 +115,7 @@ public static class Runner
     [
         ("b_fbm", 8), ("b_fbmq", 8), ("b_div_hw", 64), ("b_div_soft", 64), ("b_sqrt_hw", 64), ("b_sqrt_soft", 64),
         ("b_sin_hw", 64), ("b_sin_soft", 64), ("b_exp2_hw", 64), ("b_exp2_soft", 64),
-        ("b_div_fast", 64), ("b_sqrt_fast", 64), ("b_exp_hw", 64), ("b_exp_soft", 64), ("b_log_hw", 64), ("b_log_soft", 64),
+        ("b_div_fast", 64), ("b_div_normal", 64), ("b_div_rcp", 64), ("b_sqrt_fast", 64), ("b_exp_hw", 64), ("b_exp_soft", 64), ("b_log_hw", 64), ("b_log_soft", 64),
         ("b_atan2_hw", 64), ("b_atan2_soft", 64), ("b_pow_hw", 64), ("b_pow_soft", 64),
     ];
 
@@ -137,9 +137,11 @@ public static class Runner
         // Warm-up: bring clocks up before the first measurement.
         var warm = dev.Pipeline(modules[0].Module, "b_fbm");
         for (int w = 0; w < 10; w++) dev.Dispatch(warm, null, outBuf, new KernelParams(elements, 8, 7, 0), groups, 20);
-        foreach (var (k, iters) in BenchKernels)
+        // With a filter, kernels outside the list (diagnostics) run with 64 iterations.
+        var list = BenchFilter is null ? BenchKernels
+            : BenchFilter.Select(f => BenchKernels.FirstOrDefault(b => b.Kernel == f) is { Kernel: not null } e ? e : (f, 64u)).ToArray();
+        foreach (var (k, iters) in list)
         {
-            if (BenchFilter != null && !BenchFilter.Contains(k)) continue;
             var pc = new KernelParams(elements, iters, 7, 0);
             var perVariant = modules.ToDictionary(m => m.Variant, _ => new List<double>());
             var mins = modules.ToDictionary(m => m.Variant, _ => double.MaxValue);

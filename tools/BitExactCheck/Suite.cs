@@ -187,6 +187,8 @@ public static class Suite
         var pfq = new KernelParams(N, 8, 7, 0);
         t.Add(new("b_fbmq", "chain", ["fbm3Q x8"], [true], "exact", 8, null, N, (i, _) => Kernels.BFbmQ((uint)i, pfq)));
         t.Add(new("b_div_fast", "chain64", ["q=softDivFast(a,q+b)"], [true], "exact", 64, null, N, (i, _) => Kernels.BDiv((uint)i, pb, true)));
+        t.Add(new("b_div_normal", "chain64", ["q=softDivNormal(a,q+b)"], [true], "exact", 64, null, N, (i, _) => Kernels.BDiv((uint)i, pb, true)));
+        t.Add(new("b_div_rcp", "chain64", ["q=softDivRcp(a,q+b)"], [true], "exact", 64, null, N, (i, _) => Kernels.BDiv((uint)i, pb, true)));
         t.Add(new("b_sqrt_fast", "chain64", ["q=softSqrtFast(q+a)"], [true], "exact", 64, null, N, (i, _) => Kernels.BSqrt((uint)i, pb, true)));
         foreach (var (k, lane) in new[] { ("exp", "q=exp(-q)+a"), ("log", "q=log(q+a)"), ("atan2", "q=atan2(a,q+b)"), ("pow", "q=pow(a,q/4+1/2)") })
         {

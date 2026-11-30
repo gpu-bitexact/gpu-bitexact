@@ -1,3 +1,430 @@
+# Report, round 3 (2026-11-30)
+
+**Answer.** Depression handling (filled surface, lakes, outlets, catchments),
+chunked computation in any chunk size and order, and implicit stream-power
+erosion are bit-identical on the RTX 3080 Ti, the AMD iGPU, lavapipe and the
+CPU, on 1024² and 4096² maps. They work because every iterative step is
+either the unique fixed point of an exact monotone operator (so the update
+schedule does not matter) or a computation whose schedule is fixed by the data
+(the erosion solve). The AMD/NVIDIA gap in flow accumulation is the hardware
+(about 64× less shader throughput and 11–28× less memory bandwidth), not
+atomics or submission; skipping rounds that have nothing left to do cut the
+4096² time by 19% on AMD and 40% on NVIDIA, same bits. Exact division stays
+above the 5× target: the best exact variant reaches ×6.6 (NVIDIA) and ×9.8
+(AMD), and the exact integer residual alone, before the check that makes the
+result exact, already costs ×4.9 / ×7.7. For servers without a GPU, the same Slang compiled for
+the CPU and run on 16 threads is about 5× faster than lavapipe; for the global
+steps a sequential algorithm such as priority-flood is faster still and gives
+the same bits.
+
+Same machine and tools as rounds 1–2 (NVIDIA 610.74, AMD 26.11.2, Mesa
+lavapipe 26.3.1, slangc 2026.17, .NET 10.0.14), API 1.4. Raw output:
+`results/2026-11-30-round3-*.md`.
+
+## R3.1 Depressions: fill, flats, lakes, outlets, catchments
+
+`shaders/terrain.slang`, per-cell operators in `shaders/lib/bx_terrain.slang`,
+host and CPU reference in `tools/BitExactCheck/Depressions.cs`. Steps:
+
+1. **Fill**: W(c) = max(h(c), min over the 8 neighbours W(n)), W = h on the
+   map edge, W = +inf elsewhere at the start (Planchon–Darboux without ε).
+   Heights are compared as order-preserving integer keys.
+2. **Flats**: distance to the nearest cell that can drain (a lower neighbour,
+   or the edge) over cells of equal W; components of equal W labelled by
+   their smallest index.
+3. **Receivers** on W: steepest drop, else one step down the flat distance.
+   **Exit** of every cell's flat (the outlet a lake spills through) by
+   pointer jumping. **Roots** of the original D8 receivers by pointer jumping.
+4. **Lakes**: a component with at least one cell where W > h. Per lake:
+   level (W), outlet (the exit of its label cell), submerged cells, flat
+   cells, and catchment (cells whose original D8 path ends in a pit of that
+   lake), all by integer atomics.
+5. **Drainage area** over the new receivers (pointer jumping, GPU-side early
+   exit).
+
+The iterations run in 32 × 32 tiles in shared memory (Jacobi until the tile
+is stable, at most 96 local steps) and repeat until a whole pass changes
+nothing.
+
+**Why the result does not depend on the schedule.** Let F be the minimal
+depression-free surface (what priority-flood computes). Every update keeps
+W ≥ F, because F itself satisfies F(c) = max(h(c), min F(n)) and the update is
+monotone, and W only decreases. At a fixed point with some cell above F, take
+such a cell c: W(c) > F(c) ≥ h(c), so W(c) = min W(n) ≤ W(n1) for the
+neighbour n1 on c's non-increasing path to the edge in F; then W(n1) ≥ W(c) >
+F(c) ≥ F(n1), so n1 is above F too, and so on to the edge, where W = h = F: a
+contradiction. So the fixed point is F, whatever the order of updates. The
+flat distance, the labels and the drainage area are fixed points of the same
+kind (§10 of RULES.md); everything else is integer pointer jumping.
+
+The CPU reference shares none of the GPU's algorithms: priority-flood for W,
+breadth-first search for distances and components, a sequential walk for
+roots, topological order for area. Identical bits mean both found the same
+mathematical object.
+
+CPU reference (C#: priority-flood, breadth-first search, sequential accumulation): 1024² 1068 ms
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+
+| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |
+|---|---|---|---|---|
+| 1024² | = / = / = / = / = / = / = / = / = | 30.7 | 64 / 48 / 48, 16 / 12 / 11 | 6180 lakes, 431055 lake cells, largest 100970 cells (catchment 156168); largest drainage area 279117 |
+
+### AMD Radeon(TM) Graphics, API 1.4.0
+
+| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |
+|---|---|---|---|---|
+| 1024² | = / = / = / = / = / = / = / = / = | 374.4 | 64 / 48 / 48, 16 / 12 / 11 | 6180 lakes, 431055 lake cells, largest 100970 cells (catchment 156168); largest drainage area 279117 |
+
+### llvmpipe (LLVM 23.1.5, 256 bits), API 1.4.0
+
+| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |
+|---|---|---|---|---|
+| 1024² | = / = / = / = / = / = / = / = / = | 1935.6 | 64 / 48 / 48, 16 / 12 / 11 | 6180 lakes, 431055 lake cells, largest 100970 cells (catchment 156168); largest drainage area 279117 |
+
+CPU reference (C#: priority-flood, breadth-first search, sequential accumulation): 4096² 7903 ms
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+
+| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |
+|---|---|---|---|---|
+| 4096² | = / = / = / = / = / = / = / = / = | 615.6 | 224 / 168 / 160, 16 / 12 / 13 | 83532 lakes, 8141865 lake cells, largest 1597243 cells (catchment 2431385); largest drainage area 4753706 |
+
+### AMD Radeon(TM) Graphics, API 1.4.0
+
+| map | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms | passes (fill / dist / label), jump rounds (exit / root / area) | lakes |
+|---|---|---|---|---|
+| 4096² | = / = / = / = / = / = / = / = / = | 17458.3 | 224 / 168 / 160, 16 / 12 / 13 | 83532 lakes, 8141865 lake cells, largest 1597243 cells (catchment 2431385); largest drainage area 4753706 |
+
+Columns: `=` means all cells identical. Lakes here are numerous and large
+because raw fBm has no drainage network; the erosion example (R3.3) is what
+carves one.
+
+## R3.2 Chunks in any size and order
+
+`tools/BitExactCheck/Chunks.cs`: every dispatch covers one chunk window and
+reads at most one cell beyond it. Pointwise steps (heights, initial values)
+run once per chunk; receivers once per chunk with a one-cell margin; the four
+fixed-point steps run per chunk until the chunk is stable with its current
+halo, and sweep over all chunks until no chunk changes.
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+
+| chunk | order | W / dist / label / receivers / area vs whole map | sweeps (fill / dist / label / area) | dispatches / submits | GPU ms | wall ms |
+|---|---|---|---|---|---|---|
+| 128² | rows | = / = / = / = / = | 8 / 8 / 9 / 11 | 14508 / 3552 | 289 | 750 |
+| 128² | random | = / = / = / = / = | 8 / 8 / 8 / 10 | 14324 / 3506 | 303 | 618 |
+| 256² | reverse | = / = / = / = / = | 5 / 5 / 6 / 6 | 3600 / 885 | 132 | 244 |
+| 256² | columns | = / = / = / = / = | 6 / 6 / 6 / 8 | 3676 / 904 | 123 | 239 |
+| 512² | random | = / = / = / = / = | 5 / 5 / 5 / 5 | 1244 / 311 | 77 | 120 |
+| 1024² | rows | = / = / = / = / = | 2 / 2 / 2 / 2 | 233 / 62 | 36 | 50 |
+
+### AMD Radeon(TM) Graphics, API 1.4.0
+
+| chunk | order | W / dist / label / receivers / area vs whole map | sweeps (fill / dist / label / area) | dispatches / submits | GPU ms | wall ms |
+|---|---|---|---|---|---|---|
+| 128² | rows | = / = / = / = / = | 8 / 8 / 9 / 11 | 14508 / 3552 | 555 | 964 |
+| 128² | random | = / = / = / = / = | 8 / 8 / 8 / 10 | 14324 / 3506 | 576 | 844 |
+| 256² | reverse | = / = / = / = / = | 5 / 5 / 6 / 6 | 3600 / 885 | 483 | 564 |
+| 256² | columns | = / = / = / = / = | 6 / 6 / 6 / 8 | 3676 / 904 | 475 | 559 |
+| 512² | random | = / = / = / = / = | 5 / 5 / 5 / 5 | 1244 / 311 | 539 | 575 |
+| 1024² | rows | = / = / = / = / = | 2 / 2 / 2 / 2 | 233 / 62 | 504 | 516 |
+
+### llvmpipe (LLVM 23.1.5, 256 bits), API 1.4.0
+
+| chunk | order | W / dist / label / receivers / area vs whole map | sweeps (fill / dist / label / area) | dispatches / submits | GPU ms | wall ms |
+|---|---|---|---|---|---|---|
+| 128² | rows | = / = / = / = / = | 8 / 8 / 9 / 11 | 14508 / 3552 | 3982 | 4581 |
+| 128² | random | = / = / = / = / = | 8 / 8 / 8 / 10 | 14324 / 3506 | 4381 | 5003 |
+| 256² | reverse | = / = / = / = / = | 5 / 5 / 6 / 6 | 3600 / 885 | 3245 | 3416 |
+| 256² | columns | = / = / = / = / = | 6 / 6 / 6 / 8 | 3676 / 904 | 2908 | 3076 |
+| 512² | random | = / = / = / = / = | 5 / 5 / 5 / 5 | 1244 / 311 | 2768 | 2835 |
+| 1024² | rows | = / = / = / = / = | 2 / 2 / 2 / 2 | 233 / 62 | 2480 | 2507 |
+
+Margins: heights need 0 (they are a function of the global integer cell);
+receivers need 1 cell of W and dist; the global steps cannot be done one-shot
+with any finite margin (the largest lake of the 4096² map has
+1,597,243 cells, its largest drainage area is 4,753,706
+cells), but a 1-cell halo plus repetition is enough, by the fixed-point
+argument. For an unbounded world this means hydrology must be bounded by
+definition (fixed regions whose borders are outlets); see RULES.md §11.
+
+## R3.3 Stream-power erosion
+
+Implicit step of Braun & Willett (2013) with uplift: h' = h + dt·U −
+dt·K·sqrt(A)/L·(h' − h'(receiver)), i.e. h' = a + b·h'(receiver) with
+a = (h + dt·U)/(1 + F), b = F/(1 + F), F = dt·K·sqrt(A)/L. Receivers and A
+come from R3.1 (depression-routed); lake cells and the map edge are terminal.
+The affine maps are composed by pointer jumping in synchronous rounds
+(a, b) ← (a + b·a(p), b·b(p)), so the rounding sequence of every cell is set
+by the receiver tree; the C# mirror runs the same rounds. sqrt and the two
+divisions are `softSqrtFast` / `softDivFast`. Only the Braun–Willett step
+is implemented; the Tzathas (2024) formulation suggested in the brief was
+not tried.
+
+dt·K = 0.002, dt·U = 5E-05, m = 1/2, n = 1; receivers over the depression-filled surface; lakes and the map edge are terminal.
+
+CPU reference (C#, parallel where the GPU is): 1024² ×10 3774 ms (84% routing)
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+
+| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |
+|---|---|---|---|---|---|---|
+| 1024² | 10 | = / = | 181 (97% routing) | 18.1 | 12,12,12,12,12,12,12,12,12,12 | mean 8.38E-005, max 9.16E-002 |
+
+### AMD Radeon(TM) Graphics, API 1.4.0
+
+| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |
+|---|---|---|---|---|---|---|
+| 1024² | 10 | = / = | 2043 (95% routing) | 204.3 | 12,12,12,12,12,12,12,12,12,12 | mean 8.38E-005, max 9.16E-002 |
+
+### llvmpipe (LLVM 23.1.5, 256 bits), API 1.4.0
+
+| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |
+|---|---|---|---|---|---|---|
+| 1024² | 10 | = / = | 10543 (98% routing) | 1054.3 | 12,12,12,12,12,12,12,12,12,12 | mean 8.38E-005, max 9.16E-002 |
+
+dt·K = 0.002, dt·U = 5E-05, m = 1/2, n = 1; receivers over the depression-filled surface; lakes and the map edge are terminal.
+
+CPU reference (C#, parallel where the GPU is): 4096² ×3 20402 ms (86% routing)
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+
+| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |
+|---|---|---|---|---|---|---|
+| 4096² | 3 | = / = | 848 (97% routing) | 282.5 | 12,12,12 | mean 4.63E-005, max 7.42E-002 |
+
+### AMD Radeon(TM) Graphics, API 1.4.0
+
+| map | steps | heights / last drainage area vs CPU | GPU ms total (routing share) | per step ms | composition rounds per step | relief change |
+|---|---|---|---|---|---|---|
+| 4096² | 3 | = / = | 27867 (96% routing) | 9289.1 | 12,12,12 | mean 4.63E-005, max 7.42E-002 |
+
+Nearly all the time is the routing (fill and flats are recomputed every
+step); the implicit solve itself takes 12 composition rounds.
+
+## R3.4 Why flow accumulation is about 37× slower on the AMD iGPU
+
+Per-pass GPU timestamps and micro-probes (`flowprof`; the per-round tables
+are in the raw output):
+
+#### 1024² on NVIDIA GeForce RTX 3080 Ti
+
+- memory heaps: heap 0 12084 MiB device-local [types 1:D 2:D 5:DV]; heap 1 15952 MiB [types 0: 3:V 4:VC]; device-only buffers in type 1
+- whole sequence, one submit: 1.06 ms GPU (62 dispatches; wall clock incl. submit and wait 1.23 ms)
+- height map (8-octave fixed-point fBm): 0.28 ms; receivers: 0.02 ms
+- 20 rounds: copy 0.27 ms, accumulate (atomics) 0.27 ms, pointer jump 0.22 ms
+
+| probe | µs | effective |
+|---|---|---|
+| copy 1048576 words (read + write) | 12 | 682.7 GB/s |
+| pointer jump, P = sequential (j+1) | 13 | 945.2 GB/s (3 words per cell) |
+| pointer jump, P = random permutation | 74 | 170.7 GB/s; ×5.5 the sequential |
+| accumulate (atomic add), P = sequential | 23 | |
+| accumulate (atomic add), P = random permutation | 75 | ×3.3 the sequential |
+| same, plain store instead of atomic, random | 75 | atomics cost ×1.00 |
+
+- one submit + wait per dispatch: GPU sum 0.99 ms, wall clock 7.83 ms (vs 1.23 ms in one submit)
+
+#### 4096² on NVIDIA GeForce RTX 3080 Ti
+
+- memory heaps: heap 0 12084 MiB device-local [types 1:D 2:D 5:DV]; heap 1 15952 MiB [types 0: 3:V 4:VC]; device-only buffers in type 1
+- whole sequence, one submit: 15.82 ms GPU (74 dispatches; wall clock incl. submit and wait 16.02 ms)
+- height map (8-octave fixed-point fBm): 4.28 ms; receivers: 0.25 ms
+- 24 rounds: copy 3.97 ms, accumulate (atomics) 3.42 ms, pointer jump 3.91 ms
+
+| probe | µs | effective |
+|---|---|---|
+| copy 16777216 words (read + write) | 308 | 435.2 GB/s |
+| pointer jump, P = sequential (j+1) | 309 | 651.0 GB/s (3 words per cell) |
+| pointer jump, P = random permutation | 2517 | 80.0 GB/s; ×8.1 the sequential |
+| accumulate (atomic add), P = sequential | 599 | |
+| accumulate (atomic add), P = random permutation | 5521 | ×9.2 the sequential |
+| same, plain store instead of atomic, random | 3365 | atomics cost ×1.64 |
+
+- one submit + wait per dispatch: GPU sum 27.33 ms, wall clock 38.49 ms (vs 16.02 ms in one submit)
+
+#### 1024² on AMD Radeon(TM) Graphics
+
+- memory heaps: heap 0 5402 MiB [types 1:V 3:VC 5:V 7:VC 9:V 11:VC 13:V 15:VC]; heap 1 10805 MiB device-local [types 0:D 2:DV 4:D 6:DV 8:D 10:DV 12:D 14:DV]; device-only buffers in type 0
+- whole sequence, one submit: 30.15 ms GPU (62 dispatches; wall clock incl. submit and wait 30.36 ms)
+- height map (8-octave fixed-point fBm): 17.17 ms; receivers: 0.78 ms
+- 20 rounds: copy 2.68 ms, accumulate (atomics) 4.72 ms, pointer jump 4.80 ms
+
+| probe | µs | effective |
+|---|---|---|
+| copy 1048576 words (read + write) | 127 | 65.9 GB/s |
+| pointer jump, P = sequential (j+1) | 262 | 48.1 GB/s (3 words per cell) |
+| pointer jump, P = random permutation | 2228 | 5.6 GB/s; ×8.5 the sequential |
+| accumulate (atomic add), P = sequential | 430 | |
+| accumulate (atomic add), P = random permutation | 3195 | ×7.4 the sequential |
+| same, plain store instead of atomic, random | 1992 | atomics cost ×1.60 |
+
+- one submit + wait per dispatch: GPU sum 30.08 ms, wall clock 34.56 ms (vs 30.36 ms in one submit)
+
+#### 4096² on AMD Radeon(TM) Graphics
+
+- memory heaps: heap 0 5402 MiB [types 1:V 3:VC 5:V 7:VC 9:V 11:VC 13:V 15:VC]; heap 1 10805 MiB device-local [types 0:D 2:DV 4:D 6:DV 8:D 10:DV 12:D 14:DV]; device-only buffers in type 0
+- whole sequence, one submit: 582.88 ms GPU (74 dispatches; wall clock incl. submit and wait 583.22 ms)
+- height map (8-octave fixed-point fBm): 274.80 ms; receivers: 13.57 ms
+- 24 rounds: copy 104.83 ms, accumulate (atomics) 100.79 ms, pointer jump 88.90 ms
+
+| probe | µs | effective |
+|---|---|---|
+| copy 16777216 words (read + write) | 3324 | 40.4 GB/s |
+| pointer jump, P = sequential (j+1) | 5375 | 37.5 GB/s (3 words per cell) |
+| pointer jump, P = random permutation | 38912 | 5.2 GB/s; ×7.2 the sequential |
+| accumulate (atomic add), P = sequential | 8325 | |
+| accumulate (atomic add), P = random permutation | 58219 | ×7.0 the sequential |
+| same, plain store instead of atomic, random | 36804 | atomics cost ×1.58 |
+
+- one submit + wait per dispatch: GPU sum 589.53 ms, wall clock 599.32 ms (vs 583.22 ms in one submit)
+
+Reading: the height map (8-octave fixed-point fBm) is compute-bound and
+takes 64× longer on the iGPU, which matches the ratio of shader throughput (2
+compute units against 80 SMs). The accumulation rounds are bandwidth- and
+latency-bound: on 64 MiB buffers, sequential copies reach 30–40 GB/s on the
+iGPU (shared DDR5) against 435–830 GB/s on the 3080 Ti (two runs), random
+gathers 5 against 80–96 GB/s. Integer atomics cost ×1.6 over a plain store on
+both (in the earlier run ×1.8 on NVIDIA), and submitting every dispatch
+separately changes the AMD GPU time by about 1%. So the gap is the hardware.
+One real waste was found: after 6 rounds every pointer has reached the
+outlet, yet all 20–24 rounds ran. The rounds now arm the next round on the
+GPU (indirect dispatch with zero groups once nothing is left); same bits:
+
+### NVIDIA GeForce RTX 3080 Ti, API 1.4.0
+| workload | GPU vs CPU | GPU time | notes |
+|---|---|---|---|
+| flow accumulation 1024² (heights / receivers / drainage area) | 1048576/1048576 / 1048576/1048576 / 1048576/1048576 identical | 0.83 ms GPU (6 doubling rounds ran, GPU-side early exit; all 20 rounds: 1.06 ms, same bits) | CPU C# 341 ms; largest basin 1140 cells |
+| flow accumulation 4096² (heights / receivers / drainage area) | 16777216/16777216 / 16777216/16777216 / 16777216/16777216 identical | 10.34 ms GPU (6 doubling rounds ran, GPU-side early exit; all 24 rounds: 17.24 ms, same bits) | CPU C# 1914 ms; largest basin 1637 cells |
+### AMD Radeon(TM) Graphics, API 1.4.0
+| workload | GPU vs CPU | GPU time | notes |
+|---|---|---|---|
+| flow accumulation 1024² (heights / receivers / drainage area) | 1048576/1048576 / 1048576/1048576 / 1048576/1048576 identical | 22.86 ms GPU (6 doubling rounds ran, GPU-side early exit; all 20 rounds: 30.05 ms, same bits) | CPU C# 125 ms; largest basin 1140 cells |
+| flow accumulation 4096² (heights / receivers / drainage area) | 16777216/16777216 / 16777216/16777216 / 16777216/16777216 identical | 453.86 ms GPU (6 doubling rounds ran, GPU-side early exit; all 24 rounds: 562.48 ms, same bits) | CPU C# 1883 ms; largest basin 1637 cells |
+### llvmpipe (LLVM 23.1.5, 256 bits), API 1.4.0
+| workload | GPU vs CPU | GPU time | notes |
+|---|---|---|---|
+| flow accumulation 1024² (heights / receivers / drainage area) | 1048576/1048576 / 1048576/1048576 / 1048576/1048576 identical | 32.46 ms GPU (6 doubling rounds ran, GPU-side early exit; all 20 rounds: 228.57 ms, same bits) | CPU C# 116 ms; largest basin 1140 cells |
+| flow accumulation 4096² (heights / receivers / drainage area) | 16777216/16777216 / 16777216/16777216 / 16777216/16777216 identical | 260.99 ms GPU (6 doubling rounds ran, GPU-side early exit; all 24 rounds: 578.14 ms, same bits) | CPU C# 1913 ms; largest basin 1637 cells |
+
+## R3.5 Exact division, second attempt
+
+Two exact variants for callers that know their operands are normal:
+`softDivNormal` (no range tests) and `softDivRcp` (hardware reciprocal, two
+correction steps). Both exhaustive on both GPUs:
+
+- x_divn on NVIDIA GeForce RTX 3080 Ti: softDivNormal(x, pcg(x)): 0 mismatches; softDivNormal(pcg(x'), x): 0 mismatches; softDivRcp(x, pcg(x)): 0 mismatches; softDivRcp(pcg(x'), x): 0 mismatches; 66s; reference: hand-written C#
+- x_divn on AMD Radeon(TM) Graphics: softDivNormal(x, pcg(x)): 0 mismatches; softDivNormal(pcg(x'), x): 0 mismatches; softDivRcp(x, pcg(x)): 0 mismatches; softDivRcp(pcg(x'), x): 0 mismatches; 69s; reference: hand-written C#
+
+and identical to the CPU in the 64-step chains on every device (precise):
+
+### NVIDIA GeForce RTX 3080 Ti
+| test | expect | lane | default@1.4.0 | precise@1.4.0 | precise-dp@1.4.0 |
+| b_div_normal/chain64 | exact | q=softDivNormal(a,q+b) | = | = | n/a |
+| b_div_rcp/chain64 | exact | q=softDivRcp(a,q+b) | = | = | n/a |
+### AMD Radeon(TM) Graphics
+| test | expect | lane | default@1.4.0 | precise@1.4.0 | precise-dp@1.4.0 |
+| b_div_normal/chain64 | exact | q=softDivNormal(a,q+b) | = | = | = |
+| b_div_rcp/chain64 | exact | q=softDivRcp(a,q+b) | = | = | = |
+### llvmpipe (LLVM 23.1.5, 256 bits)
+| test | expect | lane | default@1.4.0 | precise@1.4.0 | precise-dp@1.4.0 |
+| b_div_normal/chain64 | exact | q=softDivNormal(a,q+b) | = | = | n/a |
+| b_div_rcp/chain64 | exact | q=softDivRcp(a,q+b) | = | = | n/a |
+
+Cost, relative to hardware `a / (q + b)` (64-step chains, precise, API 1.4),
+including stripped-down variants that only measure parts of the work:
+
+| variant | NVIDIA | AMD |
+|---|---|---|
+| hardware `a / b`, then unpack + repack the bits (not exact) | ×2.6 | ×3.2 |
+| estimate on the significands, repack (no residual; not exact) | ×3.5 | ×4.1 |
+| + exact integer residual and one correction, no check (not exact) | ×4.9 | ×7.7 |
+| the same with the candidate clamped to 24 bits (not exact) | ×5.1 | ×7.9 |
+| float-only residual (Dekker, no FMA), one correction (not exact) | ×4.8 | ×8.3 |
+| `softDivNormal`: + check and exact fallback (exact within its contract) | ×6.6 | ×9.8 |
+| `softDivRcp`: reciprocal estimate, two corrections (exact within its contract) | ×7.6 | ×12.2 |
+| `softDivFast`: + range tests (exact for all inputs) | ×7.2 | ×11.3 |
+| `softDiv`: integer long division (exact for all inputs) | ×28.0 | ×40.1 |
+
+**Target missed again.** The bottleneck is neither the fallback nor the range tests:
+only unpacking and repacking the bits around one hardware division already
+costs ×2.6 on NVIDIA and ×3.2 on AMD, and adding the exact integer residual gives
+×4.9 on NVIDIA and ×7.7 on AMD, before any check (on NVIDIA that is right at the target). On RDNA the 32-bit integer multiply runs at
+quarter rate. A float-only residual (Dekker, no FMA) measured ×4.8 on NVIDIA and ×8.3 on AMD, but
+it is not exact as written and would need more correction steps and a proof.
+The check that makes the result exact (and its rarely taken fallback) adds
+the rest: `softDivNormal` is 35% above that floor on NVIDIA and
+27% on AMD. Run-to-run variation of these ratios is about ±10%.
+
+## R3.6 No GPU: Slang on the CPU, lavapipe, or C#
+
+The depression pipeline through `bx_terrain` in the Slang CPU build (clang,
+`-ffp-contract=off`), multithreaded by row bands (red-black, in-place
+sweeps), against lavapipe running the GPU kernels and the hand-written C#
+reference:
+
+Slang CPU build: `bx_cpu.clang.dll`; machine: 16 hardware threads.
+
+| map | implementation | threads | W / dist / label / receivers / area vs C# reference | sweeps (fill / dist / label / area) | ms (of which heights) |
+|---|---|---|---|---|---|
+| 1024² | hand C# (priority-flood, BFS) | 1–16 | (reference) | | 1254 |
+| 1024² | Slang CPU (in-place sweeps) | 1 | = / = / = / = / = | 17 / 13 / 10 / 82 | 2400 (606) |
+| 1024² | Slang CPU (in-place sweeps) | 8 | = / = / = / = / = | 27 / 21 / 22 / 94 | 529 (87) |
+| 1024² | Slang CPU (in-place sweeps) | 16 | = / = / = / = / = | 45 / 31 / 37 / 114 | 678 (67) |
+| 1024² | lavapipe running the GPU kernels | 16 (llvmpipe) | = / = / = / = / = | (GPU passes 64 / 48 / 48) | 1921 wall (1871 device) |
+| 4096² | hand C# (priority-flood, BFS) | 1–16 | (reference) | | 7043 |
+| 4096² | Slang CPU (in-place sweeps) | 1 | = / = / = / = / = | 44 / 44 / 40 / 221 | 94705 (9650) |
+| 4096² | Slang CPU (in-place sweeps) | 8 | = / = / = / = / = | 60 / 52 / 50 / 231 | 21367 (1450) |
+| 4096² | Slang CPU (in-place sweeps) | 16 | = / = / = / = / = | 78 / 64 / 64 / 247 | 16628 (894) |
+| 4096² | lavapipe running the GPU kernels | 16 (llvmpipe) | = / = / = / = / = | (GPU passes 224 / 168 / 160) | 79148 wall (78936 device) |
+
+All identical, although the sweep counts differ with the thread count: the
+schedule changes, the fixed point does not. Advice for a headless server:
+use the Slang CPU build (or the C# mirror) for pointwise and stencil work and
+anything float-heavy whose rounding must match (noise, erosion), spread over
+all cores; for the global fixed points use the best sequential algorithm
+(priority-flood, BFS, topological accumulation), which gives the same bits
+because the result is defined independently of the algorithm. Keep lavapipe
+for CI and as a reference: it runs the identical SPIR-V but was the slowest
+of the three here.
+
+## R3.7 For users
+
+- README.md is now a one-page guide: check the machine, five steps to use
+  the library, a minimal example.
+- `tools/SelfTest` (`bitexact-selftest`): one verdict per Vulkan device:
+
+```
+CPU reference: OK
+SPIR-V: selftest.precise.spv, every float op NoContraction
+
+#  device                               type       driver                 api      denormals  verdict
+0  NVIDIA GeForce RTX 3080 Ti           discrete   610.74                 1.4.341  may flush  YES: bit-identical to the CPU reference
+1  AMD Radeon(TM) Graphics              integrated 26.11.2 (AMD propriet… 1.4.315  can keep   YES: bit-identical to the CPU reference
+2  llvmpipe (LLVM 23.1.5, 256 bits)     cpu        Mesa 26.3.1 (git-f367… 1.4.363  may flush  PASS, software implementation: a third reference, not evidence for GPUs
+
+2 device(s) can be used for bit-exact results; use the CPU path elsewhere.
+```
+
+- `examples/Minimal`: one Slang file and about 40 lines of C#: self-test, a
+  256² fixed-point fBm height map starting at cell x = 10^6, bit-for-bit comparison with the
+  CPU (65,536/65,536 on the 3080 Ti).
+
+## Open questions after round 3
+
+- Faster global steps on weak GPUs: an active-tile list for the relaxations
+  (every pass reloads every tile, also the ones that are already stable), and
+  a coarse-to-fine start for the fill; on the AMD iGPU the 4096² pipeline
+  takes 17 s.
+- Lakes with several outlets at exactly the same height are routed to the
+  nearest one; a spill-graph formulation (FastFlow) would also give each
+  lake's downstream lake.
+- Sediment transport and deposition on top of the incision step.
+- A proof, or a counterexample, for an FMA-free float residual in division.
+
+---
+
 # Report, round 2 (2026-11-30)
 
 **Answer.** Everything added this round is bit-exact across the RTX 3080 Ti,

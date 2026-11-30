@@ -85,6 +85,14 @@ KERNEL void b_sin_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i)
 KERNEL void b_exp2_hw(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bExp2Hw(i, pc.iters, pc.seed); }
 KERNEL void b_exp2_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bExp2Soft(i, pc.iters, pc.seed); }
 KERNEL void b_div_fast(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivFast(i, pc.iters, pc.seed); }
+KERNEL void b_div_normal(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivNormal(i, pc.iters, pc.seed); }
+KERNEL void b_div_rcp(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivRcp(i, pc.iters, pc.seed); }
+// Diagnostics (timing only, not exact): see divAblate in bx_kernels.slang.
+KERNEL void d_div0(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = dDiv<0>(i, pc.iters, pc.seed); }
+KERNEL void d_div1(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = dDiv<1>(i, pc.iters, pc.seed); }
+KERNEL void d_div2(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = dDiv<2>(i, pc.iters, pc.seed); }
+KERNEL void d_div4(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = dDivDekker(i, pc.iters, pc.seed); }
+KERNEL void d_div3(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = dDiv<3>(i, pc.iters, pc.seed); }
 KERNEL void b_sqrt_fast(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bSqrtFast(i, pc.iters, pc.seed); }
 KERNEL void b_exp_hw(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bExpHw(i, pc.iters, pc.seed); }
 KERNEL void b_exp_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bExpSoft(i, pc.iters, pc.seed); }
@@ -98,4 +106,5 @@ KERNEL void b_pow_soft(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i)
 // Exhaustive: input bits = pc.base + thread index; covers all 2^32 floats in chunks.
 KERNEL void x_unary(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xUnary(pc.base + i); }
 KERNEL void x_fast(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xFast(pc.base + i); }
+KERNEL void x_divn(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDivN(pc.base + i); }
 KERNEL void x_transc(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xTransc(pc.base + i); }

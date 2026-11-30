@@ -4,8 +4,9 @@
 //
 // Build: scripts/build-cpu.ps1
 import bx_kernels;
+import bx_terrain;
 
-export __extern_cpp int bx_abi_version() { return 2; }
+export __extern_cpp int bx_abi_version() { return 3; }
 
 // Runs kernel `kernel` over n elements. For element kernels out[i] = f(in[i]);
 // for generated (benchmark/exhaustive) kernels the input pointer is ignored.
@@ -69,4 +70,67 @@ export __extern_cpp int bx_run_at(int kernel, uint4* inp, uint4* outp, int n, ui
         outp[j] = r;
     }
     return 0;
+}
+
+// ---- terrain pipeline on the CPU: the same per-cell operators as the GPU
+// tiles (shaders/lib/bx_terrain.slang), run as in-place sweeps over rows
+// row0..row1-1 of a 2^log2W square map. A different schedule than the GPU's,
+// but the same unique fixed point. The caller runs bands of rows on several
+// threads such that no two concurrent bands are adjacent.
+//
+// op 0: heights   a = h bits, b = h keys, c = initial W
+// op 1: relax     a = aux, b = values (in place), forward sweep; mode as relaxCell
+// op 2: relax     the same, backward sweep
+// op 3: receivers a = W keys, b = dist, c = receivers, d = exit pointers
+// Returns 1 if a relaxation changed any value, else 0.
+export __extern_cpp int bx_terrain(int op, uint* a, uint* b, uint* c, uint* d, int log2W, int row0, int row1, uint mode)
+{
+    int w = 1 << log2W;
+    uint n = uint(w) * uint(w);
+    int changed = 0;
+    for (int r = row0; r < row1; r++)
+    {
+        int y = op == 2 ? row1 - 1 - (r - row0) : r;
+        for (int xs = 0; xs < w; xs++)
+        {
+            int x = op == 2 ? w - 1 - xs : xs;
+            uint i = uint(y * w + x);
+            bool edge = x == 0 || y == 0 || x == w - 1 || y == w - 1;
+            if (op == 0)
+            {
+                uint hb = asuint(exampleHeight(uint(x), uint(y)));
+                uint hk = hkey(hb);
+                a[i] = hb;
+                b[i] = hk;
+                c[i] = edge ? hk : INF;
+                continue;
+            }
+            uint nv[8], na[8], nidx[8];
+            uint valid = 0u;
+            for (int k = 0; k < 8; k++)
+            {
+                int nx = x + ndx(k), ny = y + ndy(k);
+                bool on = nx >= 0 && ny >= 0 && nx < w && ny < w;
+                uint j = on ? uint(ny * w + nx) : i;
+                valid |= on ? 1u << uint(k) : 0u;
+                nv[k] = b[j];
+                na[k] = a[j];
+                nidx[k] = j;
+            }
+            if (op == 3)
+            {
+                uint2 rr = receiverCell(a[i], b[i], i, valid, na, nv, nidx, n);
+                c[i] = rr.x;
+                d[i] = rr.y;
+                continue;
+            }
+            uint nvv = relaxCell(mode, b[i], a[i], i, edge, valid, nv, na);
+            if (nvv != b[i])
+            {
+                b[i] = nvv;
+                changed = 1;
+            }
+        }
+    }
+    return changed;
 }

@@ -256,7 +256,13 @@ public sealed class Primitives : IDisposable
         return new(h, rcv, area, sw.Elapsed.TotalMilliseconds * 1000.0, 0);
     }
 
-    public FlowResult FlowGpu(int log2W, uint seed, uint octaves)
+    /// <summary>
+    /// Flow accumulation on the GPU in one submit. With <paramref name="earlyExit"/>
+    /// the rounds after the last pointer reached the outlet are dispatched with
+    /// zero groups (decided on the GPU through indirect dispatch); the result is
+    /// the same bits, because those rounds would add nothing.
+    /// </summary>
+    public FlowResult FlowGpu(int log2W, uint seed, uint octaves, bool earlyExit = true)
     {
         int w = 1 << log2W, n = w * w;
         var hBuf = Temp(n);
@@ -264,33 +270,43 @@ public sealed class Primitives : IDisposable
         var sA = Temp(n); var sB = Temp(n);
         var pc = new KernelParams((uint)n, octaves, seed, (uint)log2W);
         uint g = Groups(n);
+        var ctl = Upload([g, 1, 1, 0, 0, 0, 0, 0]);
+        var s0 = sA; var s1 = sB;
         var steps = new List<GpuDevice.Step>
         {
             new(P("f_height"), [hBuf], pc, g),
             new(P("f_receiver"), [hBuf, pA, sA], pc, g),
         };
-        var rcvCopySteps = new List<GpuDevice.Step>();
         int k = 0;
         // Enough doublings to cover the longest possible path (n cells).
         for (long reach = 1; reach < n; reach <<= 1, k++)
         {
-            steps.Add(new(P("f_copy"), [sA, sB], pc, g));
-            steps.Add(new(P("f_accum"), [pA, sA, sB], pc, g));
-            steps.Add(new(P("f_jump"), [pA, pB], pc, g));
+            var ind = earlyExit ? ctl : null;
+            steps.Add(new(P("f_copy"), [sA, sB], pc, g, ind));
+            steps.Add(new(P("f_accum"), [pA, sA, sB], pc, g, ind));
+            steps.Add(new(P(earlyExit ? "f_jump_flag" : "f_jump"), [pA, pB, null, ctl], pc, g, ind));
+            if (earlyExit) steps.Add(new(P("f_ctl"), [null, null, null, ctl], pc, 1));
             (sA, sB) = (sB, sA);
             (pA, pB) = (pB, pA);
         }
-        // Receivers are needed for the check; re-derive them in a separate untimed pass.
+        var result = sA;
+        if (earlyExit)
+        {
+            result = Temp(n);
+            steps.Add(new(P("f_pick"), [s0, s1, result, ctl], pc, g));
+        }
         double us = _dev.RunSequence(steps);
+        int executed = earlyExit ? (int)ctl.AsSpan<uint>()[4] : k;
+        // Receivers are needed for the check; re-derive them in a separate untimed pass.
         var rb = new List<GpuDevice.Step>();
         var hR = ReadbackCopy(rb, hBuf, n);
-        var aR = ReadbackCopy(rb, sA, n);
+        var aR = ReadbackCopy(rb, result, n);
         var rcvBuf = Temp(n);
         var dummyS = Temp(n);
         rb.Insert(0, new(P("f_receiver"), [hBuf, rcvBuf, dummyS], pc, g));
         var rR = ReadbackCopy(rb, rcvBuf, n);
         _dev.RunSequence(rb);
-        return new(hR.AsSpan<uint>().ToArray().Select(F).ToArray(), rR.AsSpan<uint>().ToArray(), aR.AsSpan<uint>().ToArray(), us, k);
+        return new(hR.AsSpan<uint>().ToArray().Select(F).ToArray(), rR.AsSpan<uint>().ToArray(), aR.AsSpan<uint>().ToArray(), us, executed);
     }
 
     // ------------------------------------------------------------------ report
@@ -330,8 +346,10 @@ public sealed class Primitives : IDisposable
             using var pf = new Primitives(dev);
             int side = 1 << lg, cells = side * side;
             log($"  flow {side}^2 on {dev.Info.Name}");
+            var full = pf.FlowGpu(lg, 0xF10Au, 8, earlyExit: false);
             var gpu = pf.FlowGpu(lg, 0xF10Au, 8);
             var cpu = FlowCpu(lg, 0xF10Au, 8);
+            bool fullSame = full.Area.AsSpan().SequenceEqual(gpu.Area);
             int hs = 0, rs = 0, asame = 0; uint maxArea = 0;
             for (int i = 0; i < cells; i++)
             {
@@ -340,7 +358,7 @@ public sealed class Primitives : IDisposable
                 if (gpu.Area[i] == cpu.Area[i]) asame++;
                 maxArea = Math.Max(maxArea, cpu.Area[i]);
             }
-            sb.AppendLine($"| flow accumulation {side}² (heights / receivers / drainage area) | {hs}/{cells} / {rs}/{cells} / {asame}/{cells} identical | {gpu.Us / 1000.0:F2} ms GPU ({gpu.Steps} doubling steps) | CPU C# {cpu.Us / 1000.0:F0} ms; largest basin {maxArea} cells |");
+            sb.AppendLine($"| flow accumulation {side}² (heights / receivers / drainage area) | {hs}/{cells} / {rs}/{cells} / {asame}/{cells} identical | {gpu.Us / 1000.0:F2} ms GPU ({gpu.Steps} doubling rounds ran, GPU-side early exit; all {full.Steps} rounds: {full.Us / 1000.0:F2} ms, {(fullSame ? "same bits" : "DIFFERENT")}) | CPU C# {cpu.Us / 1000.0:F0} ms; largest basin {maxArea} cells |");
         }
         return sb.ToString();
     }

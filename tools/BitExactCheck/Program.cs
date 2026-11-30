@@ -10,8 +10,15 @@ using BitExactCheck;
 //   compare     run every test kernel on every device / API version / variant
 //   bench       per-dispatch GPU time, NoContraction on/off, soft vs hardware
 //   probe       run the device self-test on every device
-//   exhaustive  all 2^32 inputs through soft sqrt/sin/exp2 and hardware sqrt
-//   all         everything above except exhaustive
+//   exhaustive  all 2^32 inputs (--set unary,fast,divn,transc)
+//   slangcpu    Slang-generated CPU DLLs vs the hand-written C#
+//   prims       reduction, scan, radix sort, flow accumulation
+//   flowprof    where the flow-accumulation time goes (per-pass timestamps)
+//   depressions fill, flats, lakes, outlets, catchments, drainage (--sizes 10,12)
+//   chunks      the depression pipeline chunk by chunk (--size 10)
+//   erosion     implicit stream-power steps (--sizes 10:10,12:3)
+//   cputerrain  the depression pipeline on the CPU: Slang DLL, lavapipe, C#
+//   all         info, cpu, probe, compare, bench, slangcpu, prims
 //
 // Options: --api 1.3,1.4   --device <index>   --out <file.md>   --validation
 //          --add-icd <json> / --only-icd <json>  (extra Vulkan driver, this process only)
@@ -59,6 +66,11 @@ switch (cmd)
     case "fma": Console.WriteLine(CpuChecks.FmaCheck()); break;
     case "slangcpu": SlangCpu(); break;
     case "prims": Prims(); break;
+    case "flowprof": FlowProf(); break;
+    case "depressions": DepressionsCmd(); break;
+    case "chunks": ChunksCmd(); break;
+    case "erosion": ErosionCmd(); break;
+    case "cputerrain": CpuTerrainCmd(); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;
 }
@@ -92,6 +104,116 @@ void Prims()
             Out(Primitives.Report(dev, Console.WriteLine));
         }
     }
+}
+
+void FlowProf()
+{
+    Out("## Where the flow-accumulation time goes (precise variant)");
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i);
+            foreach (var lg in opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse))
+                Out(FlowProfile.Run(dev, lg, Console.WriteLine));
+        }
+    }
+}
+
+void DepressionsCmd()
+{
+    Out("## Depression handling: fill, flats, lakes, drainage (precise variant)");
+    Out();
+    var cache = new SortedDictionary<int, Depressions.Result>();
+    foreach (var lg in opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse))
+    {
+        Console.WriteLine($"depressions: CPU reference {1 << lg}^2");
+        cache[lg] = Depressions.RunCpu(lg, 0xF10Au, 8);
+    }
+    Out("CPU reference (C#: priority-flood, breadth-first search, sequential accumulation): " +
+        string.Join("; ", cache.Select(kv => $"{1 << kv.Key}² {kv.Value.Us / 1000:F0} ms")));
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i);
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out(Depressions.Report(dev, Console.WriteLine, cache));
+        }
+    }
+}
+
+void ChunksCmd()
+{
+    int lg = int.Parse(opts.GetValueOrDefault("size", "10"));
+    Out($"## Chunked computation of the {1 << lg}² depression pipeline (precise variant)");
+    Out();
+    Console.WriteLine("chunks: CPU reference");
+    var cpu = Depressions.RunCpu(lg, 0xF10Au, 8);
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i);
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out(Chunks.Report(dev, lg, cpu, Console.WriteLine));
+        }
+    }
+}
+
+void ErosionCmd()
+{
+    Out("## Stream-power erosion, implicit steps (precise variant)");
+    Out();
+    Out($"dt·K = {Erosion.DtK}, dt·U = {Erosion.DtU}, m = 1/2, n = 1; receivers over the depression-filled surface; lakes and the map edge are terminal.");
+    Out();
+    var cache = new SortedDictionary<(int, int), Erosion.Outcome>();
+    foreach (var spec in opts.GetValueOrDefault("sizes", "10:10,12:3").Split(','))
+    {
+        var parts = spec.Split(':');
+        int lg = int.Parse(parts[0]), steps = int.Parse(parts[1]);
+        Console.WriteLine($"erosion: CPU reference {1 << lg}^2 x{steps}");
+        cache[(lg, steps)] = Erosion.Cpu(lg, steps);
+    }
+    Out("CPU reference (C#, parallel where the GPU is): " + string.Join("; ", cache.Select(kv => $"{1 << kv.Key.Item1}² ×{kv.Key.Item2} {kv.Value.Ms:F0} ms ({kv.Value.RouteMs / kv.Value.Ms * 100:F0}% routing)")));
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i);
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out(Erosion.Report(dev, cache, Console.WriteLine));
+        }
+    }
+}
+
+void CpuTerrainCmd()
+{
+    Out("## No-GPU path: the depression pipeline on the CPU");
+    Out();
+    var sizes = opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse).ToArray();
+    using var ctx = new VkContext(apis[^1], validation);
+    int lvp = Enumerable.Range(0, ctx.Devices.Count).FirstOrDefault(i => ctx.Devices[i].DeviceType == "cpu", -1);
+    Out(CpuTerrain.Report(sizes, lvp < 0 ? "(no software Vulkan device present; pass --add-icd to include lavapipe)" : null, lg =>
+    {
+        if (lvp < 0) return null;
+        using var dev = ctx.Open(lvp);
+        Console.WriteLine($"  lavapipe {1 << lg}^2");
+        using var d = new Depressions(dev);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = d.RunGpu(lg, 0xF10Au, 8);
+        return (sw.Elapsed.TotalMilliseconds, r);
+    }, Console.WriteLine));
 }
 
 void SlangCpu()
@@ -316,7 +438,7 @@ void Bench()
         Out();
         Out("| operation | hardware µs | software µs | software / hardware (precise) | amortized ns per software op |");
         Out("|---|---|---|---|---|");
-        foreach (var (op, swk) in new[] { ("div", "b_div_soft"), ("div", "b_div_fast"), ("sqrt", "b_sqrt_soft"), ("sqrt", "b_sqrt_fast"),
+        foreach (var (op, swk) in new[] { ("div", "b_div_soft"), ("div", "b_div_fast"), ("div", "b_div_normal"), ("div", "b_div_rcp"), ("sqrt", "b_sqrt_soft"), ("sqrt", "b_sqrt_fast"),
                                           ("sin", "b_sin_soft"), ("exp2", "b_exp2_soft"), ("exp", "b_exp_soft"), ("log", "b_log_soft"),
                                           ("atan2", "b_atan2_soft"), ("pow", "b_pow_soft") })
         {
@@ -345,6 +467,8 @@ void Exhaustive()
             Out($"- {dev.Info.Name} (API {Vk.VersionString(apis[^1])}): " + Runner.Exhaustive(dev, module, Console.WriteLine));
         if (sets.Contains("fast"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_fast", ["softDivFast(x, pcg(x))", "softDivFast(pcg(x'), x)", "softSqrtFast(x)"], ExhaustiveRun.FastRef, Console.WriteLine));
+        if (sets.Contains("divn"))
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_divn", ["softDivNormal(x, pcg(x))", "softDivNormal(pcg(x'), x)", "softDivRcp(x, pcg(x))", "softDivRcp(pcg(x'), x)"], ExhaustiveRun.DivNRef, Console.WriteLine));
         if (sets.Contains("transc"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_transc", ["softExp(x)", "softLog(x)", "softAtan2(x, h)", "softPow(x, h)"], null, Console.WriteLine));
     }

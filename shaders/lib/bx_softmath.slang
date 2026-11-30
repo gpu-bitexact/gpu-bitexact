@@ -254,6 +254,66 @@ public uint softDivFastPath(uint a, uint b, out uint path)
     return ((a ^ b) & SIGN_BIT) | ((uint(exp - 1) << 23) + q); // q == 2^24 carries into the exponent
 }
 
+// ---- Round 3: cheaper variants for callers that know their operands.
+//
+// softDivNormalBits: the contract is that a, b and a/b are normal (exponent
+// field 1..254 for all three). No range tests; the rare estimate that is still
+// off after the correction takes the exact slow path, so within the contract
+// the result is the correctly rounded quotient on every device. Outside the
+// contract the result is unspecified (but still the same on every device).
+//
+// The candidate is clamped to 24 bits so that compilers can use a 24-bit
+// multiplier for the remainder (q * mb with both factors < 2^24); a quotient
+// significand that rounds up to 2^24 is restored by the correction step.
+// RCP selects the estimate: 0 = hardware division of the significands,
+// 1 = significand times the hardware reciprocal (one more correction step).
+
+public bool divInContract(uint a, uint b)
+{
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    if (ea - 1u >= 254u || eb - 1u >= 254u)
+        return false;
+    int exp = int(ea) - int(eb) + ((a & MANT_MASK) < (b & MANT_MASK) ? 126 : 127);
+    return uint(exp - 1) < 254u;
+}
+
+uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint path)
+{
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    uint fa = a & MANT_MASK, fb = b & MANT_MASK;
+    bool lo = fa < fb;
+    uint num = (fa | HIDDEN) << (lo ? 1u : 0u);
+    uint mb = fb | HIDDEN;
+    float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
+    float d0 = asfloat(0x3F800000u | fb);
+    float q0 = RCP != 0 ? n0 * (1.0f / d0) : n0 / d0;
+    uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
+    int m = int(mb);
+    int r = int((num << 23u) - q * mb);
+    [ForceUnroll]
+    for (int k = 0; k < STEPS; k++)
+    {
+        int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
+        q += uint(d);
+        r -= d * m;
+    }
+    path = 0u;
+    if (2 * r > m || 2 * r < -m)
+    {
+        path = 2u;
+        return softDivBits(a, b);
+    }
+    uint e = (ea - eb) + (lo ? 125u : 126u);            // biased exponent - 1, wraps like the int version
+    return ((a ^ b) & SIGN_BIT) | ((e << 23) + q);
+}
+
+public uint softDivNormalBits(uint a, uint b) { uint p; return softDivNormalImpl<0, 1>(a, b, p); }
+public uint softDivNormalPath(uint a, uint b, out uint path) { return softDivNormalImpl<0, 1>(a, b, path); }
+public uint softDivRcpBits(uint a, uint b) { uint p; return softDivNormalImpl<1, 2>(a, b, p); }
+public uint softDivRcpPath(uint a, uint b, out uint path) { return softDivNormalImpl<1, 2>(a, b, path); }
+public float softDivNormal(float a, float b) { return asfloat(softDivNormalBits(asuint(a), asuint(b))); }
+public float softDivRcp(float a, float b) { return asfloat(softDivRcpBits(asuint(a), asuint(b))); }
+
 public uint softSqrtFastBits(uint a)
 {
     uint path;

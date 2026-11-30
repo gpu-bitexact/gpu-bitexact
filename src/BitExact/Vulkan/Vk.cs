@@ -168,7 +168,7 @@ public static unsafe class Vk
 
     public const uint QUEUE_COMPUTE_BIT = 0x2;
     public const uint MEM_DEVICE_LOCAL = 0x1, MEM_HOST_VISIBLE = 0x2, MEM_HOST_COHERENT = 0x4, MEM_HOST_CACHED = 0x8;
-    public const uint BUFFER_USAGE_STORAGE = 0x20;
+    public const uint BUFFER_USAGE_STORAGE = 0x20, BUFFER_USAGE_INDIRECT = 0x100;
     public const uint DESCRIPTOR_TYPE_STORAGE_BUFFER = 7;
     public const uint SHADER_STAGE_COMPUTE = 0x20;
     public const uint PIPELINE_BIND_POINT_COMPUTE = 1;
@@ -176,8 +176,8 @@ public static unsafe class Vk
     public const uint CMD_BUFFER_USAGE_ONE_TIME_SUBMIT = 0x1;
     public const uint QUERY_TYPE_TIMESTAMP = 2;
     public const uint QUERY_RESULT_64 = 0x1, QUERY_RESULT_WAIT = 0x2;
-    public const uint STAGE_TOP_OF_PIPE = 0x1, STAGE_COMPUTE_SHADER = 0x800, STAGE_BOTTOM_OF_PIPE = 0x2000, STAGE_HOST = 0x4000;
-    public const uint ACCESS_SHADER_READ = 0x20, ACCESS_SHADER_WRITE = 0x40, ACCESS_HOST_READ = 0x2000, ACCESS_HOST_WRITE = 0x4000;
+    public const uint STAGE_DRAW_INDIRECT = 0x2, STAGE_TOP_OF_PIPE = 0x1, STAGE_COMPUTE_SHADER = 0x800, STAGE_BOTTOM_OF_PIPE = 0x2000, STAGE_HOST = 0x4000;
+    public const uint ACCESS_INDIRECT_COMMAND_READ = 0x1, ACCESS_SHADER_READ = 0x20, ACCESS_SHADER_WRITE = 0x40, ACCESS_HOST_READ = 0x2000, ACCESS_HOST_WRITE = 0x4000;
 
     public static uint MakeVersion(uint major, uint minor, uint patch = 0) => (major << 22) | (minor << 12) | patch;
     public static string VersionString(uint v) => $"{v >> 22}.{(v >> 12) & 0x3FF}.{v & 0xFFF}";
@@ -232,6 +232,7 @@ public static unsafe class Vk
     [DllImport(Lib)] public static extern void vkCmdBindDescriptorSets(nint cmd, uint bindPoint, ulong layout, uint firstSet, uint count, ulong* sets, uint dynCount, uint* dynOffsets);
     [DllImport(Lib)] public static extern void vkCmdPushConstants(nint cmd, ulong layout, uint stages, uint offset, uint size, void* values);
     [DllImport(Lib)] public static extern void vkCmdDispatch(nint cmd, uint x, uint y, uint z);
+    [DllImport(Lib)] public static extern void vkCmdDispatchIndirect(nint cmd, ulong buffer, ulong offset);
     [DllImport(Lib)] public static extern void vkCmdPipelineBarrier(nint cmd, uint srcStage, uint dstStage, uint depFlags, uint memCount, VkMemoryBarrier* mem, uint bufCount, nint buf, uint imgCount, nint img);
     [DllImport(Lib)] public static extern void vkCmdWriteTimestamp(nint cmd, uint stage, ulong pool, uint query);
     [DllImport(Lib)] public static extern void vkCmdResetQueryPool(nint cmd, ulong pool, uint first, uint count);

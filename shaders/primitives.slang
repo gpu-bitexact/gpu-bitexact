@@ -252,3 +252,54 @@ KERNEL void f_jump(uint3 id : SV_DispatchThreadID)
     uint p = b0.Load(j * 4u);
     b1.Store(j * 4u, p == pc.count ? p : b0.Load(p * 4u));
 }
+
+// Diagnosis only (not deterministic when two cells share a receiver):
+// f_accum with a plain store instead of the atomic add, to time the atomics.
+KERNEL void f_accum_plain(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= pc.count)
+        return;
+    uint p = b0.Load(j * 4u);
+    if (p != pc.count)
+        b2.Store(p * 4u, b1.Load(j * 4u));
+}
+
+// ---- early exit for the accumulation rounds (GPU-side, one submit)
+// Control words in b3: [0..2] indirect group counts for the next round,
+// [3] "some pointer is not yet the outlet", [4] rounds executed.
+
+// Pointer jump that also raises the flag. Every writer stores the same value,
+// so the flag is deterministic.
+KERNEL void f_jump_flag(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= pc.count)
+        return;
+    uint p = b0.Load(j * 4u);
+    uint q = p == pc.count ? p : b0.Load(p * 4u);
+    b1.Store(j * 4u, q);
+    if (q != pc.count)
+        b3.Store(12u, 1u);
+}
+
+// One thread after each round: count the round if it ran, arm the next one
+// only if some pointer still has a step to go.
+[shader("compute")][numthreads(1, 1, 1)]
+void f_ctl(uint3 id : SV_DispatchThreadID)
+{
+    uint ran = b3.Load(0u) != 0u ? 1u : 0u;
+    b3.Store(16u, b3.Load(16u) + ran);
+    b3.Store(0u, b3.Load(12u) != 0u ? (pc.count + WG - 1u) / WG : 0u);
+    b3.Store(12u, 0u);
+}
+
+// The result is in b0 after an even number of rounds, b1 after an odd one.
+KERNEL void f_pick(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    bool odd = (b3.Load(16u) & 1u) != 0u;
+    b2.Store(i * 4u, odd ? b1.Load(i * 4u) : b0.Load(i * 4u));
+}

@@ -193,6 +193,86 @@ public uint4 bDivFast(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+public uint4 bDivNormal(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivNormal(a, q + b); // operands and quotients stay normal
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDivRcp(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivRcp(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+// Diagnostics for the cost of exact division (not exact; timing only).
+// MODE 0: unpack, hardware estimate on the significands, repack (no remainder)
+// MODE 1: + exact remainder and one correction, no check / fallback
+// MODE 2: MODE 1 with a 32-bit candidate (no 24-bit clamp)
+// MODE 3: hardware a / b, then the same unpack/repack work on the result bits
+uint divAblate<let MODE : int>(uint a, uint b)
+{
+    if (MODE == 3)
+    {
+        uint qb = asuint(asfloat(a) / asfloat(b));
+        uint fa = a & 0x007FFFFFu, fb = b & 0x007FFFFFu;
+        bool lo = fa < fb;
+        uint e = (((a >> 23) & 0xFFu) - ((b >> 23) & 0xFFu)) + (lo ? 125u : 126u);
+        return ((a ^ b) & 0x80000000u) | ((e << 23) + (qb & 0x00FFFFFFu));
+    }
+    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
+    uint fa = a & 0x007FFFFFu, fb = b & 0x007FFFFFu;
+    bool lo = fa < fb;
+    float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
+    float d0 = asfloat(0x3F800000u | fb);
+    uint q = asuint(n0 / d0) - 0x3F000000u;
+    if (MODE != 2) q = min(q, 0x00FFFFFFu);
+    if (MODE >= 1)
+    {
+        uint num = (fa | 0x00800000u) << (lo ? 1u : 0u);
+        uint mb = fb | 0x00800000u;
+        int m = int(mb);
+        int r = int((num << 23u) - q * mb);
+        int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
+        q += uint(d);
+    }
+    uint e = (ea - eb) + (lo ? 125u : 126u);
+    return ((a ^ b) & 0x80000000u) | ((e << 23) + q);
+}
+
+// MODE 4 sketch (timing first): hardware q = a / b, exact residual a - q*b
+// with Dekker's product (Veltkamp splitting, no FMA), one correction step.
+float divDekker(float a, float b)
+{
+    float q = a / b;
+    float t = 4097.0f * q, qh = t - (t - q), ql = q - qh;
+    float s = 4097.0f * b, bh = s - (s - b), bl = b - bh;
+    float p = q * b;
+    float e = ((qh * bh - p) + qh * bl + ql * bh) + ql * bl;
+    float r = (a - p) - e;                              // a - q*b
+    float hb = asfloat((asuint(q) & 0x7F800000u) - (24u << 23u)) * abs(b); // ulp(q)/2 * |b|
+    float rs = asuint(b) >= 0x80000000u ? -r : r;       // residual in the direction of q's growth for b > 0
+    int d = (rs > hb ? 1 : 0) - (rs < -hb ? 1 : 0);
+    uint qb = asuint(q);
+    return asfloat(qb + uint(asuint(q) >= 0x80000000u ? -d : d));
+}
+
+public uint4 dDivDekker(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = divDekker(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 dDiv<let MODE : int>(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = asfloat(divAblate<MODE>(asuint(a), asuint(q + b)));
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 public uint4 bSqrtFast(uint i, uint iters, uint seed)
 {
     float a = benchA(i, seed), q = a;
@@ -272,6 +352,20 @@ public uint4 xFast(uint bits)
     uint d1 = softDivFastPath(pcg(bits ^ 0x9E3779B9u), bits, p1);
     uint s0 = softSqrtFastPath(bits, p2);
     return uint4(d0, d1, s0, p0 | (p1 << 2u) | (p2 << 4u)); // w: which path each took (diagnostic)
+}
+
+// The contract variants on every bit pattern as dividend / divisor (other
+// operand hashed); 0 where the operands are outside the contract.
+public uint4 xDivN(uint bits)
+{
+    uint a0 = bits, b0 = pcg(bits), a1 = pcg(bits ^ 0x9E3779B9u), b1 = bits;
+    bool c0 = divInContract(a0, b0), c1 = divInContract(a1, b1);
+    uint p0, p1, p2, p3;
+    uint n0 = c0 ? softDivNormalPath(a0, b0, p0) : 0u;
+    uint n1 = c1 ? softDivNormalPath(a1, b1, p1) : 0u;
+    uint r0 = c0 ? softDivRcpPath(a0, b0, p2) : 0u;
+    uint r1 = c1 ? softDivRcpPath(a1, b1, p3) : 0u;
+    return uint4(n0, n1, r0, r1);
 }
 
 // Every bit pattern through exp and log; atan2 and pow with the second operand

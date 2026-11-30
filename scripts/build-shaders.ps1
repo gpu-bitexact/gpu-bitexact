@@ -1,5 +1,5 @@
-# Compiles shaders/kernels.slang and shaders/primitives.slang into one SPIR-V
-# module per floating-point variant. Output goes to shaders/bin/ (git-ignored).
+# Compiles shaders/kernels.slang, primitives.slang, terrain.slang and selftest.slang into
+# one SPIR-V module per floating-point variant. Output goes to shaders/bin/ (git-ignored).
 #
 #   default     : slangc -fp-mode default          (no NoContraction; drivers may fuse)
 #   fast        : slangc -fp-mode fast
@@ -29,7 +29,7 @@ $variants = [ordered]@{
 }
 
 & $Slangc -v
-foreach ($src in @('kernels', 'primitives')) {
+foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
         $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'shaders/lib'),

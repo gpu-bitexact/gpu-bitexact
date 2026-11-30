@@ -3,3 +3,4 @@ obj/
 shaders/bin/
 *.user
 .vs/
+examples/**/*.spv
