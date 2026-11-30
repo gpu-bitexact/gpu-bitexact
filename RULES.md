@@ -540,6 +540,19 @@ quantity and would route water differently.
 A hashed secondary key or any other tie-break would be just as deterministic
 but would route water differently and change the results; it is not used.
 
+**Spill tree.** Which lake spills into which needs real saddles, so it is a
+minimum spanning tree of the basin graph under the raw keys
+max(h(u), h(v)) · 2^32 + edge index (unique, hence one tree; equal saddles
+decided by the index). Borůvka finds it in parallel: each edge it takes is
+the lightest leaving a component, so it is in the tree whatever the order of
+the atomics. Everything built on the tree must also be a function of the edge
+set alone: orient it from the ocean (unique), and build the tree of nested
+depressions by a union-find over the edges in key order. Do not hook a
+dendrogram with concurrent atomics: which component becomes whose parent
+would then depend on scheduling. [measured] 1024² and 4096²: edges, downstream
+basins, saddles, levels, depths and nested parents identical to a CPU
+Kruskal on NVIDIA and AMD; the tree levels equal the fill levels.
+
 Where the algorithm is not a fixed point, fix the schedule instead. The
 implicit stream-power step (Braun & Willett 2013; `e_*` in
 `shaders/terrain.slang`) gives every cell an affine map h' = a + b·h'(receiver);
@@ -547,6 +560,16 @@ the maps are composed in synchronous pointer-jumping rounds, so which values
 are multiplied and added, and in which order, is determined by the receiver
 tree alone. The CPU mirror runs the same rounds. sqrt(A) and the divisions
 use the exact software versions. [measured] 1024² × 10 steps and 4096² × 3 steps: heights and drainage area identical on NVIDIA, AMD, lavapipe (1024²) and the C# mirror after every run; 12 composition rounds per step.
+
+Sediment deposition couples the step both ways (eroded material moves down,
+heights downstream set the slope upstream). The schedule is fixed again: a
+fixed number of synchronous Jacobi rounds, each taking the eroded amounts of
+the previous round, summing them **as 64-bit fixed-point integers** (exact,
+so the order of the atomic adds does not matter; float sums would depend on
+it) and solving the same composed affine system. The rounds contract by the
+deposition coefficient G in the sup norm, so G < 1 converges (REPORT R5b.2).
+[measured] 1024² × 10 and 4096² × 3 steps with G = 0.5, 8 rounds: identical
+on NVIDIA, AMD and the C# mirror.
 
 ## 11. Chunks, margins and infinite worlds
 
@@ -571,6 +594,13 @@ Split the work by the reach of each step's dependencies:
   [measured] 1024² map in chunks of 128², 256², 512² and 1024², in row,
   reverse, column and random order: W, flat distances, labels, receivers and
   drainage area identical to the whole map on every device; 2–8 fill sweeps over the chunks.
+
+A one-shot alternative inside a closed region is the perimeter graph (Barnes
+2016 for filling, 2017 for accumulation): solve each tile alone, keep only
+how its border cells connect, solve the small graph of all borders once, and
+push the result back into the tiles. With integer keys and integer areas
+this gives exactly the whole-map answer. [measured] 1024² in 128² tiles and
+4096² in 256² tiles, CPU: W and drainage area identical in every cell.
 
 For an unbounded world this means the hydrology cannot be finalized from a
 bounded neighbourhood. Make the dependency bounded by definition: partition
@@ -628,6 +658,17 @@ Rules can be broken by a driver update. Ship a self-test:
   to solve the stream power equation governing fluvial incision and landscape
   evolution*, Geomorphology 180–181, 2013 (the erosion step).
 - FastFlow, Pacific Graphics 2024 (pointer-jumping flow accumulation).
+- R. Barnes, *Parallel priority-flood depression filling for trillion cell
+  digital elevation models on desktops or clusters*, Computers & Geosciences
+  96, 2016; *Parallel non-divergent flow accumulation for trillion cell
+  digital elevation models on desktops or clusters*, Environmental Modelling
+  & Software 92, 2017 (perimeter graphs).
+- P. Davy, D. Lague, *Fluvial erosion/transport equation of landscape
+  evolution models revisited*, JGR Earth Surface 114, 2009; X. P. Yuan et al.,
+  *A new efficient method to solve the stream power law model taking into
+  account sediment deposition*, JGR Earth Surface 124, 2019 (deposition).
+- W.-K. Jeong, R. T. Whitaker, *A fast iterative method for eikonal
+  equations*, SIAM J. Sci. Comput. 30, 2008 (active tiles).
 - O. Borůvka, *O jistém problému minimálním*, Práce Moravské přírodovědecké
   společnosti 3, 1926 (minimum spanning trees by parallel hooking).
 - Y. Shiloach, U. Vishkin, *An O(log n) parallel connectivity algorithm*,

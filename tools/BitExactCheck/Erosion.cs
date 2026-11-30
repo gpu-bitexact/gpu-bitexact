@@ -16,6 +16,11 @@ public static class Erosion
 {
     const int WG = 256;
     public static readonly float DtK = 2e-3f, DtU = 5e-5f;
+    /// <summary>Deposition coefficient G and Jacobi rounds per step (0 = no sediment).</summary>
+    public static float G = 0f;
+    public static int SedRounds = 0;
+    /// <summary>CPU side: largest |h^(k+1) - h^(k)| after each Jacobi round of the last step.</summary>
+    public static double[] LastResiduals = [];
     static uint Groups(int n) => (uint)((n + WG - 1) / WG);
     static float F(uint b) => BitConverter.UInt32BitsToSingle(b);
     static uint U(float f) => BitConverter.SingleToUInt32Bits(f);
@@ -40,6 +45,8 @@ public static class Erosion
         var ctl = d.Temp(8, MemoryKind.Upload);
         var rounds = new int[steps];
         GpuBuffer area = h;
+        GpuBuffer[]? sed = null;
+        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv"))) : 0;
         double routeUs = 0;
         for (int s = 0; s < steps; s++)
         {
@@ -54,19 +61,55 @@ public static class Erosion
             d.Run([new(T("t_receiver"), [wA, dA, rcv, exit], pcr, g)]);
             area = d.Accumulate(rcv, n, out _);
             routeUs += d.GpuUs - before;
-            d.Run([new(T("e_pointer"), [wA, hk, rcv, p], pc, g), new(T("e_coef"), [h, p, area, tA], pc, g)]);
-            int r = 0;
-            while (true)
+            d.Run([new(T("e_pointer"), [wA, hk, rcv, p], pc, g)]);
+            int Solve(GpuBuffer hin, GpuBuffer hout)
             {
-                ctl.AsSpan<uint>()[3] = 0;
-                var st = new List<GpuDevice.Step>();
-                for (int k = 0; k < 4; k++) { st.Add(new(T("e_jump"), [tA, tB, null, ctl], pc, g)); (tA, tB) = (tB, tA); }
-                d.Run(st);
-                r += 4;
-                if (ctl.AsSpan<uint>()[3] == 0) break;
+                d.Run([new(T("e_coef"), [hin, p, area, tA], pc, g)]);
+                int r = 0;
+                while (true)
+                {
+                    ctl.AsSpan<uint>()[3] = 0;
+                    var st = new List<GpuDevice.Step>();
+                    for (int k = 0; k < 4; k++) { st.Add(new(T("e_jump"), [tA, tB, null, ctl], pc, g)); (tA, tB) = (tB, tA); }
+                    d.Run(st);
+                    r += 4;
+                    if (ctl.AsSpan<uint>()[3] == 0) break;
+                }
+                d.Run([new(T("e_final"), [tA, hout], pc, g)]);
+                return r;
             }
-            rounds[s] = r;
-            d.Run([new(T("e_final"), [tA, h], pc, g)]);
+            if (SedRounds == 0) rounds[s] = Solve(h, h);
+            else
+            {
+                sed ??= [d.Temp(n), d.Temp(2L * n), d.Temp(2L * n), d.Temp(2L * n), d.Temp(n), d.Temp(n), d.Temp(n), d.Temp(n)];
+                GpuBuffer hcur = sed[0], Q = sed[1], SA = sed[2], SB = sed[3], D = sed[4], hh = sed[5], PA = sed[6], PB = sed[7];
+                ulong B(string e) => dev.Pipeline(bas, e);
+                rounds[s] = Solve(h, hcur);
+                for (int k = 0; k < SedRounds; k++)
+                {
+                    d.Run([new(B("s_q"), [h, hcur, p, Q], pc, g),
+                           new(dev.Pipeline(prim, "f_copy"), [p, PA], pc, g),
+                           new(dev.Pipeline(prim, "f_copy"), [Q, SA], new KernelParams(2u * (uint)n, 0, 0, 0), Groups(2 * n))]);
+                    while (true)       // exact upstream sums by doubling, 4 rounds per check
+                    {
+                        ctl.AsSpan<uint>()[3] = 0;
+                        var st = new List<GpuDevice.Step>();
+                        for (int j = 0; j < 4; j++)
+                        {
+                            st.Add(new(dev.Pipeline(prim, "f_copy"), [SA, SB], new KernelParams(2u * (uint)n, 0, 0, 0), Groups(2 * n)));
+                            st.Add(new(B("s_accum"), [PA, SA, SB], pc, g));
+                            st.Add(new(dev.Pipeline(prim, "f_jump_flag"), [PA, PB, null, ctl], pc, g));
+                            (SA, SB) = (SB, SA); (PA, PB) = (PB, PA);
+                        }
+                        d.Run(st);
+                        if (ctl.AsSpan<uint>()[3] == 0) break;
+                    }
+                    d.Run([new(B("s_strict"), [SA, Q, p, D], pc, g),
+                           new(B("s_hh"), [h, D, area, hh], new KernelParams((uint)n, U(DtU), U(G), (uint)log2W), g)]);
+                    Solve(hh, hcur);
+                }
+                d.Run([new(dev.Pipeline(prim, "f_copy"), [hcur, h], pc, g)]);
+            }
         }
         return new(d.Read(h, n), d.Read(area, n), d.GpuUs / 1000, rounds, routeUs / 1000);
     }
@@ -87,45 +130,85 @@ public static class Erosion
             routeMs += sw.Elapsed.TotalMilliseconds - t0;
             lastArea = r.Area;
             var hk = r.HeightBits.Select(Depressions.Key).ToArray();
-            var a = new float[n]; var b = new float[n]; var p = new uint[n];
-            Parallel.For(0, n, i =>
+            var p0 = new uint[n];
+            for (int i = 0; i < n; i++) p0[i] = r.W[i] > hk[i] ? (uint)n : r.Receiver[i];
+            var hsolve = Solve(h, h, r, p0, w, diag, out int k0);
+            rounds[s] = (k0 + 3) / 4 * 4;                 // the GPU checks every 4 rounds
+            if (SedRounds > 0)
             {
-                int x = i % w, y = i / w;
-                bool lake = r.W[i] > hk[i];
-                uint pi = lake ? (uint)n : r.Receiver[i];
-                bool edge = x == 0 || y == 0 || x == w - 1 || y == w - 1;
-                p[i] = pi;
-                if (pi == n) { a[i] = edge ? h[i] : h[i] + DtU; b[i] = 0; return; }
-                int px = (int)(pi % w), py = (int)(pi / w);
-                float f = DtK * SoftMath.SoftSqrt((float)r.Area[i]);
-                if (px != x && py != y) f = f * diag;
-                float dd = 1.0f + f;
-                a[i] = SoftMath.SoftDiv(h[i] + DtU, dd);
-                b[i] = SoftMath.SoftDiv(f, dd);
-            });
-            int k = 0;
-            while (true)
-            {
-                var na = new float[n]; var nb = new float[n]; var np = new uint[n];
-                bool any = false;
-                Parallel.For(0, n, () => false, (i, _, loc) =>
+                // Donor-first order for exact upstream sums.
+                var order = new List<int>(n);
+                var indeg = new int[n];
+                for (int i = 0; i < n; i++) if (p0[i] != n) indeg[p0[i]]++;
+                for (int i = 0; i < n; i++) if (indeg[i] == 0) order.Add(i);
+                for (int t = 0; t < order.Count; t++) { uint pi = p0[order[t]]; if (pi != n && --indeg[pi] == 0) order.Add((int)pi); }
+                var res = new double[SedRounds];
+                for (int k = 0; k < SedRounds; k++)
                 {
-                    uint pi = p[i];
-                    if (pi == n) { na[i] = a[i]; nb[i] = b[i]; np[i] = pi; return loc; }
-                    float prod = b[i] * a[pi];
-                    na[i] = a[i] + prod;
-                    nb[i] = b[i] * b[pi];
-                    np[i] = p[pi];
-                    return true;
-                }, loc => { if (loc) any = true; });
-                a = na; b = nb; p = np;
-                k++;
-                if (!any) break;
+                    var q = new long[n]; var S = new long[n];
+                    for (int i = 0; i < n; i++)
+                        if (p0[i] != n) { float hs = h[i] + DtU; float diff = hs - hsolve[i]; q[i] = (long)(diff * 4294967296f); }
+                    Array.Copy(q, S, n);
+                    foreach (int i in order) if (p0[i] != n) S[p0[i]] += S[i];
+                    var hh = new float[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        float dd = p0[i] != n ? (float)(S[i] - q[i]) * F(0x2F800000u) : 0f;     // * 2^-32, exact
+                        float dep = SoftMath.SoftDiv(G * dd, (float)r.Area[i]);
+                        hh[i] = h[i] + dep;
+                    }
+                    var next = Solve(h, hh, r, p0, w, diag, out _);
+                    double mx = 0;
+                    for (int i = 0; i < n; i++) mx = Math.Max(mx, Math.Abs((double)next[i] - hsolve[i]));
+                    res[k] = mx;
+                    hsolve = next;
+                }
+                LastResiduals = res;
             }
-            rounds[s] = (k + 3) / 4 * 4;                 // the GPU checks every 4 rounds
-            h = a;
+            h = hsolve;
         }
         return new(h.Select(U).ToArray(), lastArea, sw.Elapsed.TotalMilliseconds, rounds, routeMs);
+    }
+
+    /// <summary>The implicit step for given source heights: coefficients from
+    /// <paramref name="hin"/> (h, or h + dep), composed in synchronous rounds like the GPU.</summary>
+    static float[] Solve(float[] h, float[] hin, Depressions.Result r, uint[] p0, int w, float diag, out int k)
+    {
+        int n = h.Length;
+        var a = new float[n]; var b = new float[n]; var p = (uint[])p0.Clone();
+        Parallel.For(0, n, i =>
+        {
+            int x = i % w, y = i / w;
+            uint pi = p[i];
+            bool edge = x == 0 || y == 0 || x == w - 1 || y == w - 1;
+            if (pi == n) { a[i] = edge ? hin[i] : hin[i] + DtU; b[i] = 0; return; }
+            int px = (int)(pi % w), py = (int)(pi / w);
+            float f = DtK * SoftMath.SoftSqrt((float)r.Area[i]);
+            if (px != x && py != y) f = f * diag;
+            float dd = 1.0f + f;
+            a[i] = SoftMath.SoftDiv(hin[i] + DtU, dd);
+            b[i] = SoftMath.SoftDiv(f, dd);
+        });
+        k = 0;
+        while (true)
+        {
+            var na = new float[n]; var nb = new float[n]; var np = new uint[n];
+            bool any = false;
+            Parallel.For(0, n, () => false, (i, _, loc) =>
+            {
+                uint pi = p[i];
+                if (pi == n) { na[i] = a[i]; nb[i] = b[i]; np[i] = pi; return loc; }
+                float prod = b[i] * a[pi];
+                na[i] = a[i] + prod;
+                nb[i] = b[i] * b[pi];
+                np[i] = p[pi];
+                return true;
+            }, loc => { if (loc) any = true; });
+            a = na; b = nb; p = np;
+            k++;
+            if (!any) break;
+        }
+        return a;
     }
 
     static int Same(uint[] a, uint[] b) { int s = 0; for (int i = 0; i < a.Length; i++) if (a[i] == b[i]) s++; return s; }

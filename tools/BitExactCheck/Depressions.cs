@@ -157,17 +157,23 @@ public sealed class Depressions : IDisposable
 
     /// <summary>W keys into <paramref name="W"/> by basin merging; returns the
     /// Borůvka rounds; <paramref name="jumps"/> = pointer-jumping rounds.</summary>
-    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps)
+    /// <summary>Basin of every cell (O = count) and basin state (node, a) of the last FillBasins call.</summary>
+    public GpuBuffer BasinOfCell => _bnTemps![2];
+    public GpuBuffer BasinState => _bnTemps![3];
+
+    /// <summary>With <paramref name="mst"/> set, runs Borůvka on the raw saddle keys
+    /// max(h(u), h(v)) instead and appends the spanning-tree edges to it (W is not written).</summary>
+    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps, GpuBuffer? mst = null)
     {
         int n = 1 << (2 * log2W), N = n + 1;
         if (_bnTemps is null || _bnN != n)
         {
             _bnN = n;
-            _bnTemps = [Temp(n), Temp(n), Temp(n), Temp(2L * N), Temp(2L * n), Temp(2L * N), Temp(2L * N), Temp(2L * N)];
+            _bnTemps = [Temp(n), Temp(n), Temp(n), Temp(2L * N), Temp(2L * n), Temp(2L * N), Temp(3L * N), Temp(2L * N)];
         }
         var t = _bnTemps;
         GpuBuffer rA = t[0], rB = t[1], cb = t[2], bs = t[3], cc = t[4], sl = t[5], pA = t[6], pB = t[7];
-        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        var pc = new KernelParams((uint)n, mst is null ? 0u : 1u, 0, (uint)log2W);
         uint g = Groups(n), gN = Groups(N);
         Run([new(Bn("bn_rcv"), [hk, rA], pc, g)]);
         jumps = JumpSelf(ref rA, ref rB, n);
@@ -183,7 +189,7 @@ public sealed class Depressions : IDisposable
             if (_ctl.AsSpan<uint>()[3] == 0) break;
             rounds++;
             GpuBuffer cur = pB, other = pA;
-            steps.Add(new(Bn("bn_mutual"), [pA, pB], pc, gN));
+            steps.Add(new(Bn("bn_mutual"), [pA, pB, mst], pc, gN));
             while (true)
             {
                 _ctl.AsSpan<uint>()[3] = 0;
@@ -199,7 +205,7 @@ public sealed class Depressions : IDisposable
             steps.Add(new(Bn("bn_update"), [cur, bs], pc, gN));   // runs with the next round's first batch
             if (rounds > 64) throw new InvalidOperationException("basin merging did not finish");
         }
-        Run([new(Bn("bn_final"), [hk, cb, bs, W], pc, g)]);
+        if (mst is null) Run([new(Bn("bn_final"), [hk, cb, bs, W], pc, g)]);
         return rounds;
     }
 

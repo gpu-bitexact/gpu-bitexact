@@ -1,3 +1,194 @@
+# Report, round 5, second half (2026-11-30)
+
+**Answer.** Three terrain additions, all bit-identical across devices and to
+an independent CPU reference. (1) The lake spill tree: a second Borůvka pass
+on raw saddle keys records the minimum spanning tree of the basin graph; one
+host thread orients it from the ocean and builds the tree of nested
+depressions. Edge set, downstream basin, spill saddle, level, depth and
+nested parent agree with a CPU Kruskal for every basin, and the levels equal
+the basin-merging fill levels for every basin. (2) Sediment deposition in the
+implicit erosion step by synchronous Jacobi rounds with exact 64-bit
+fixed-point sediment sums: heights and drainage area identical on both GPUs
+and the CPU mirror; converges for G < 1 (contraction ≤ G per round, proof
+below). (3) Region stitching: per-tile fill and per-tile flow accumulation
+joined through perimeter graphs give exactly the whole-map results, and a
+layered generator with a fixed neighbourhood gives the same bits in any load
+order. Ideas came partly from an outside review; what held is listed at the
+end.
+
+Same machine and tools, API 1.4. Raw output: `results/2026-11-30-round5b-*`.
+
+## R5b.1 Spill tree and nested depressions
+
+Basins: every cell descends to its lowest strictly lower neighbour (smallest
+index on ties) down to a pit or a map-edge cell; basins rooted on the map
+edge form one node, the ocean O. The review pointed out that the keys of the
+fill (max(a(u), h(u), h(v), a(v)), R4.4) are right for the water level but
+the edge they select is not always a real saddle. So a second Borůvka pass
+(`pc.mode` 1 in `shaders/basins.slang`) uses the raw keys
+max(h(u), h(v)) · 2^32 + (4u + direction): unique and symmetric, so the
+spanning tree is unique, and among saddles of equal height the smallest edge
+index wins. Every node that hooks appends its edge once (a mutual pair's edge
+by the larger id). Each Borůvka edge is the lightest edge leaving its
+component, so all of them belong to the minimum spanning tree (cut
+property), and there are M − 1 of them.
+
+From the sorted edge list, one host thread (`SpillTree.Derive`):
+
+- orients the tree from O (breadth-first; the orientation of a tree from a
+  given root is unique, so any traversal gives the same result): for every
+  basin the downstream basin (or the ocean), the saddle it spills over, its
+  depth, and its level L = the highest saddle on the way to the ocean;
+- builds the Kruskal tree of nested depressions: edges in increasing key
+  order, each creates one parent node over the two current components (a
+  union-find run in that fixed order, as the review recommends instead of
+  concurrent atomic hooking, which would make the shape depend on
+  scheduling).
+
+The edge list has M − 1 entries (13,967 at 1024²), so this is milliseconds.
+The GPU Euler-tour orientation the review describes would also work; it was
+not needed at this size.
+
+CPU reference (`SpillTree.RunCpu`): its own D8 basins, every cross-basin cell
+pair, sort, Kruskal with union-find: a different algorithm.
+
+[measured] (`round5b-spilltree.md`; CPU reference 389 ms at 1024², 3.2 s at 4096²):
+
+| map | device | basins | tree edges | edge set vs CPU | downstream / saddle / level / depth / nested parent vs CPU | level = fill level a(B) | GPU Borůvka ms | host derivation ms | deepest basin (edges to the ocean) | nested-tree height |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1024² | 3080 Ti | 13,967 | 13,967 | = | = | every basin | 2.4 | 16 | 364 | 6,195 |
+| 1024² | AMD iGPU | 13,967 | 13,967 | = | = | every basin | 31.0 | 10 | 364 | 6,195 |
+| 4096² | 3080 Ti | 225,013 | 225,013 | = | = | every basin | 45.7 | 245 | 1,722 | 83,604 |
+| 4096² | AMD iGPU | 225,013 | 225,013 | = | = | every basin | 1,127 | 258 | 1,722 | 83,604 |
+
+(Basins are D8 pits; one lake of R4.4, a component of equal water level, can
+contain many of them. The nested tree is very deep because most merges add
+one small basin to a large one.)
+
+"level = a(B)": the level from the spill tree equals the basin-merging level
+of R4.4 for every basin, as it must (the bottleneck path to the ocean runs
+along the minimum spanning tree).
+
+## R5b.2 Sediment deposition
+
+Model (Davy & Lague 2009, in the form of Yuan et al. 2019, n = 1, unit cell
+area): with h~ = h + dt U and α = dt K sqrt(A) / L,
+
+  (1 + α_i) h'_i = h~_i + dep_i + α_i h'_r(i),  dep_i = G / A_i · Σ_{k strictly upstream of i} (h~_k − h'_k).
+
+Lakes and the map edge are terminal (no erosion, no deposition), as in the
+plain step. Solved by synchronous Jacobi rounds (`s_*` in `basins.slang`,
+`Erosion.cs`): round 0 is the plain step (dep = 0); round k computes
+q = trunc((h~ − h^(k)) · 2^32) as a 64-bit integer per cell, sums q over the
+upstream of every cell exactly (pointer jumping with 64-bit integer atomics,
+same doubling as the drainage area), forms dep with one correctly rounded
+division, and solves the same affine system as the plain step with h + dep in
+place of h. A fixed number of rounds is a fixed sequence of exact or
+deterministic operations, so the bits do not depend on the device.
+
+Convergence. Let e be the error of h^(k) against the solution h*. The
+deposition error at i is G / A_i times a sum of at most A_i − 1 entries of e,
+so |δdep_i| < G ‖e‖∞; the plain solve maps a source perturbation d to
+δh_i = (δd_i + α δh_r) / (1 + α), which by induction from the terminal cells
+is at most max |δd| in size. So ‖e^(k+1)‖∞ ≤ G ‖e^(k)‖∞: the rounds converge
+for every G < 1, geometrically, independent of dt. (For G ≥ 1 this bound says
+nothing; the review's exact tree elimination, below, has no such limit.)
+
+[measured] G = 0.5, 8 rounds per step (`round5b-erosion-sediment.md`): heights and drainage area identical on NVIDIA, AMD and the C# mirror.
+
+| map, steps | device | fill and flats | ms per step | routing share |
+|---|---|---|---|---|
+| 1024² × 10 | 3080 Ti | Borůvka + BFS | 21.8 | 53% |
+| 1024² × 10 | AMD iGPU | Borůvka + BFS | 209.4 | 30% |
+| 4096² × 3 | 3080 Ti | Borůvka + BFS | 235.7 | 40% |
+| 4096² × 3 | AMD iGPU | Borůvka + BFS | 8,908 | 26% |
+
+Largest change per Jacobi round in the last step (CPU mirror, identical on
+the GPUs): 1024²: 7.6e-5, 2.1e-5, 4.7e-6, 8.1e-7, 1.1e-7, 6.0e-8, 3.0e-8,
+3.0e-8; 4096²: 8.5e-5, 2.3e-5, 5.9e-6, 1.2e-6, 1.8e-7, 6.0e-8, 6.0e-8,
+6.0e-8. The error drops about 4× per round (faster than the bound G = 0.5)
+and stops at one or two ulp of the heights after 6 rounds.
+
+The review's exact alternative: for n = 1 the system can be eliminated on
+the tree from the leaves (each subtree's sediment output is affine in the
+height downstream of it: S_i = p_i − q_i h'_r(i)). We checked the algebra:
+with D_i = 1 + α_i + (G / A_i) Σ_c q_c over the donors c,
+a_i = (h~_i + (G / A_i) Σ_c p_c) / D_i, b_i = α_i / D_i,
+p_i = h~_i − a_i + Σ_c p_c − a_i Σ_c q_c, q_i = b_i (1 + Σ_c q_c) ≥ 0, so
+D_i ≥ 1 + α_i never vanishes, and back-substitution is the existing e_jump.
+It solves the same linear system the Jacobi rounds converge to. On a GPU the
+upward pass needs tree contraction with pairings fixed by static indices (the
+sums at branches are float); it was not implemented this round.
+
+Where the sediment goes (`round5b-sedmap.md`,
+`round5b-sediment-1024.png`: final heights with deposition minus without,
+1024² × 10 steps): 60% of the cells end higher (largest +2.9e-3, mean
++5.5e-5), 0.2% lower (slightly steeper beds just downstream of deposits);
+lakes are unchanged because they are terminal. The map shows the deposit
+spread along the whole channel network rather than distinct alluvial fans:
+on this fBm map with these small steps there is no sharp mountain front where
+the transport capacity drops. A fan needs a relief contrast (or more steps
+and a larger G); the solver does not limit that, but this round did not
+produce one.
+
+## R5b.3 Region stitching
+
+`Stitching.cs` (CPU, C#; heights as order-preserving integer keys, areas as
+integers):
+
+| map, tiles | (a) fill, tiles + perimeter graph vs whole map | (b) drainage area, tiles + exit graph vs whole map | (c) layered, 4 load orders |
+|---|---|---|---|
+| 1024², 128² tiles | 1,048,576 / 1,048,576 identical (32,512 labels, 224 ms) | 1,048,576 / 1,048,576 identical (9,378 exit cells, 47 ms) | same digest; equals the whole-map W in 65% of cells |
+| 4096², 256² tiles | 16,777,216 / 16,777,216 identical (261,120 labels, 519 ms) | 16,777,216 / 16,777,216 identical (80,118 exit cells, 583 ms) | same digest (4,096 chunks); equals the whole-map W in 56% of cells |
+
+(`round5b-stitch.md`; whole-map CPU reference 1.1 s and 7.2 s.)
+
+- (a) Barnes (2016): each tile is priority-flooded from its own edge, with one
+  label per tile-edge cell; minimum spill keys between labels inside tiles,
+  between touching tile-edge cells across borders, and from map-edge cells to
+  the ocean form a graph of a few labels per tile; one priority-flood on that
+  graph gives each label's level; W = max(tile W, label level). Tiles are
+  processed in parallel in a scrambled order.
+- (b) In the spirit of Barnes (2017): per tile, local drainage areas and, for
+  every cell, the exit cell its path leaves the tile from; the global area of
+  each exit cell is its local area plus the global areas of the exits that
+  drain into its tile and reach it; those inflows are then added along each
+  entry's path inside the tile. The receivers are the whole map's.
+- (c) Layered generation with a fixed neighbourhood (the LayerProcGen rule):
+  a layer-1 chunk is the depression fill of its 64² core with a 32-cell
+  margin, read from the pointwise layer-0 chunks around it, which are cached
+  as they are requested. Any order of requests gives the same bits; the
+  result is not the whole-map fill, because a bounded margin cannot see every
+  spill point (round 3, RULES §11). Cutting a world into hydrologically closed
+  regions (coasts, divides) and coarse valley corridors are design decisions
+  of a terrain generator, not of this library; the checks above are what the
+  library can guarantee once such a region exists: tiles inside it can be
+  processed independently and joined exactly.
+
+## R5b.4 The outside review, item by item
+
+| idea | verdict |
+|---|---|
+| fill keys max(a, h, h, a) pick edges that are not real saddles; use raw max(h(u), h(v)) + edge index for the spill tree | **holds**; implemented as a second Borůvka pass, M − 1 edges |
+| same-height spill points decided by the edge index | **holds** (part of the unique key) |
+| orientation by Euler tour + list ranking, order-independent | **would hold**; not needed: the tree has M − 1 edges and one host thread orients it uniquely |
+| nested-depression tree = Kruskal tree; build it by a sequential union-find over sorted edges; concurrent atomic hooking would make it scheduling-dependent | **holds**; built that way |
+| exact tree elimination for sediment with n = 1 | **derivation checked, correct**; not implemented (needs deterministic tree contraction) |
+| synchronous Jacobi with fixed-point sediment sums, fixed rounds | **holds**; implemented, identical bits; convergence proved for G < 1 |
+| Barnes 2016 perimeter-graph fill equals the whole map | **holds** (all cells) |
+| Barnes 2017 perimeter flow accumulation equals the whole map | **holds** (all cells, our implementation of the idea) |
+| layered fixed neighbourhood: any load order gives the same bits | **holds**; but not the whole-map answer with a bounded margin |
+| flat distance: Block-FIM, aggregated appends, perimeter shortcut, no JFA | see R5a.4 |
+
+## Open questions after round 5
+
+- Deterministic tree contraction on the GPU for the exact sediment solve
+  (G ≥ 1).
+- A GPU orientation of the spill tree for maps with many more basins.
+- Perimeter-graph stitching on the GPU (the tiles map to workgroups).
+
+---
+
 # Report, round 5, first half (2026-11-30)
 
 **Answer.** Flat distances by a level-synchronous breadth-first search

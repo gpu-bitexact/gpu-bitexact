@@ -74,6 +74,25 @@ switch (cmd)
     case "features": Features(); break;
     case "fmaprobe": FmaProbe(); break;
     case "logulp": Out("## Table log vs rational log: all positive normal inputs"); Out(); Out(CpuChecks.LogUlpExhaustive(Console.WriteLine)); break;
+    case "spilltree": SpillTreeCmd(); break;
+    case "sedmap":
+        {
+            var sp = opts.GetValueOrDefault("sediment", "0.5:8").Split(':');
+            var sz = opts.GetValueOrDefault("sizes", "10:10").Split(':');
+            Out("## Sediment: where the deposit goes");
+            Out();
+            Out(SedimentMap.Run(int.Parse(sz[0]), int.Parse(sz[1]), float.Parse(sp[0], System.Globalization.CultureInfo.InvariantCulture), int.Parse(sp[1]), opts.GetValueOrDefault("png")));
+            break;
+        }
+    case "stitch":
+        Out("## Region stitching vs the whole map (CPU)");
+        Out();
+        foreach (var spec in opts.GetValueOrDefault("sizes", "10:7").Split(','))
+        {
+            var sp = spec.Split(':');
+            Out(Stitching.Run(int.Parse(sp[0]), int.Parse(sp[1]), Console.WriteLine));
+        }
+        break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
@@ -174,11 +193,44 @@ void ChunksCmd()
     }
 }
 
+void SpillTreeCmd()
+{
+    Out("## Lake spill tree (minimum spanning tree of the basin graph, raw saddle keys)");
+    Out();
+    var cache = new SortedDictionary<int, SpillTree.Tree>();
+    foreach (var lg in opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse))
+    {
+        Console.WriteLine($"spilltree: CPU reference {1 << lg}^2");
+        cache[lg] = SpillTree.RunCpu(lg);
+    }
+    Out("CPU reference (C#: own D8 basins, all cross-basin cell pairs, sort, Kruskal): " + string.Join("; ", cache.Select(kv => $"{1 << kv.Key}² {kv.Value.Ms:F0} ms")));
+    Out();
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out(SpillTree.Report(dev, cache, Console.WriteLine));
+        }
+    }
+}
+
 void ErosionCmd()
 {
+    if (opts.TryGetValue("sediment", out var sedOpt))      // --sediment G:rounds
+    {
+        var sp = sedOpt.Split(':');
+        Erosion.G = float.Parse(sp[0], System.Globalization.CultureInfo.InvariantCulture);
+        Erosion.SedRounds = sp.Length > 1 ? int.Parse(sp[1]) : 8;
+    }
     Out("## Stream-power erosion, implicit steps (precise variant)");
     Out();
     Out($"dt·K = {Erosion.DtK}, dt·U = {Erosion.DtU}, m = 1/2, n = 1; receivers over the depression-filled surface; lakes and the map edge are terminal.");
+    if (Erosion.SedRounds > 0)
+        Out($"Sediment: deposition coefficient G = {Erosion.G}, {Erosion.SedRounds} synchronous Jacobi rounds per step (upstream eroded volume in 64-bit fixed point, 2^-32 units).");
     Out();
     var cache = new SortedDictionary<(int, int), Erosion.Outcome>();
     foreach (var spec in opts.GetValueOrDefault("sizes", "10:10,12:3").Split(','))
@@ -187,6 +239,8 @@ void ErosionCmd()
         int lg = int.Parse(parts[0]), steps = int.Parse(parts[1]);
         Console.WriteLine($"erosion: CPU reference {1 << lg}^2 x{steps}");
         cache[(lg, steps)] = Erosion.Cpu(lg, steps);
+        if (Erosion.SedRounds > 0)
+            Out($"{1 << lg}² ×{steps}: largest |h^(k+1) − h^(k)| per Jacobi round in the last step (CPU): " + string.Join(", ", Erosion.LastResiduals.Select(x => x.ToString("E2"))));
     }
     Out("CPU reference (C#, parallel where the GPU is): " + string.Join("; ", cache.Select(kv => $"{1 << kv.Key.Item1}² ×{kv.Key.Item2} {kv.Value.Ms:F0} ms ({kv.Value.RouteMs / kv.Value.Ms * 100:F0}% routing)")));
     Out();
@@ -196,7 +250,7 @@ void ErosionCmd()
         foreach (int i in DeviceIndices(ctx))
         {
             bool basins = opts.ContainsKey("basins");
-            using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
+            using var dev = ctx.Open(i, basins || Erosion.SedRounds > 0 ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
             Out(Erosion.Report(dev, cache, Console.WriteLine, basins ? [false, true] : [false]));

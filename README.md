@@ -102,7 +102,7 @@ Vulkan is loaded at run time.
 | `shaders/lib/bx_kernels.slang` | test, benchmark and exhaustive kernel bodies of the harness (not part of the library) |
 | `shaders/primitives.slang` | fixed-tree reduction, scan, stable radix sort, flow accumulation by pointer jumping |
 | `shaders/terrain.slang` | depression filling, lakes, outlets, chunked windows, implicit stream-power erosion |
-| `shaders/basins.slang` | depression filling by basin merging (Borůvka, 64-bit integer atomics), lake labels by min-hooking, flat distances by breadth-first search |
+| `shaders/basins.slang` | depression filling by basin merging (Borůvka, 64-bit integer atomics), lake spill tree edges, lake labels by min-hooking, flat distances by breadth-first search, sediment sums in 64-bit fixed point |
 | `shaders/fma.slang` | `OpFmaKHR` probe and FMA division (needs `VK_KHR_shader_fma`; not part of the library) |
 | `shaders/audit/` | deliberately broken shaders the SPIR-V audit must reject |
 | `shaders/selftest.slang` | the self-test kernel alone |
@@ -123,7 +123,10 @@ dotnet run --project tools/BitExactCheck -c Release -- all --out results/mine.md
 
 Other commands: `exhaustive` (all 2^32 inputs; `--set unary,fast,divn,det,transc`),
 `prims`, `flowprof`, `depressions`, `chunks`, `erosion` (`--basins` adds the
-basin-merging fill), `cputerrain`, `slangcpu`, `features` (device extensions
+basin-merging fill and the breadth-first flat distances, `--sediment G:rounds`
+deposition), `spilltree` (lake spill tree and nested depressions), `sedmap`
+(where the sediment goes, with a PNG), `stitch` (tiles joined by perimeter
+graphs, layered generation in any order), `cputerrain`, `slangcpu`, `features` (device extensions
 and features, from our own Vulkan bindings), `fmaprobe`, `detulp`, `logulp`,
 `audit`. Options: `--api 1.3,1.4`, `--device <i>`, `--sizes 10,12`
 (log2 of the map side), `--validation`. `--add-icd <icd.json>` adds a Vulkan

@@ -32,6 +32,7 @@
 // index, whatever the order of the atomics.
 
 import bx_terrain;
+import bx_softmath;                                     // softDivFast (sediment)
 
 struct Params
 {
@@ -131,7 +132,8 @@ KERNEL void bn_edges(uint3 id : SV_DispatchThreadID)
         return;
     int w = int(1u << pc.base);
     int x = int(u) & (w - 1), y = int(u >> pc.base);
-    uint nu = ld(b1, u), au = max(ld(b1, n + u), ld(b0, u));
+    bool raw = (pc.mode & 1u) != 0u;                    // raw saddle keys (spill tree)
+    uint nu = ld(b1, u), au = raw ? ld(b0, u) : max(ld(b1, n + u), ld(b0, u));
     for (int d = 0; d < 4; d++)
     {
         int vx = x + FDX[d], vy = y + FDY[d];
@@ -141,7 +143,7 @@ KERNEL void bn_edges(uint3 id : SV_DispatchThreadID)
         uint nv = ld(b1, v);
         if (nv == nu)
             continue;
-        uint k = max(au, max(ld(b1, n + v), ld(b0, v)));
+        uint k = max(au, raw ? ld(b0, v) : max(ld(b1, n + v), ld(b0, v)));
         uint64_t key = (uint64_t(k) << 32) | uint64_t(u * 4u + uint(d));
         if (nu != n)
             b3.InterlockedMinU64(nu * 8u, key);
@@ -173,9 +175,13 @@ KERNEL void bn_hook(uint3 id : SV_DispatchThreadID)
     }
     st(b2, i, p);
     st(b2, n + 1u + i, m);
+    st(b2, 2u * (n + 1u) + i, s.x);                     // edge index of the hook (raw mode)
 }
 
 // Mutual pairs: the smaller id becomes a root. b0 -> b1 (parent, weight).
+// In raw mode every node that still hooks appends its edge to the spill-tree
+// edge list b2 (count at word 0, (edge index, key) pairs from word 4): each
+// minimum spanning tree edge exactly once, a mutual pair's edge by the larger id.
 KERNEL void bn_mutual(uint3 id : SV_DispatchThreadID)
 {
     uint i = id.x;
@@ -190,6 +196,12 @@ KERNEL void bn_mutual(uint3 id : SV_DispatchThreadID)
     }
     st(b1, i, p);
     st(b1, n + 1u + i, m);
+    if ((pc.mode & 1u) != 0u && p != i)
+    {
+        uint pos;
+        b2.InterlockedAdd(0u, 1u, pos);
+        b2.Store2((4u + 2u * pos) * 4u, uint2(ld(b0, 2u * (n + 1u) + i), m));
+    }
 }
 
 // Pointer jumping with pathmax: P' = P(P), M' = max(M, M(P)). b0 -> b1, b3[3] = changed.
@@ -386,4 +398,71 @@ void fd_expand(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
     for (uint k = lid; k < sNewCount; k += uint(WG))
         b3.Store((4u + sNewBase + k) * 4u, sNew[k]);
+}
+
+// ---- sediment (deposition) for the implicit erosion step, by synchronous
+// Jacobi rounds. With h~ = h + dt U and alpha = dt K sqrt(A) / L (n = 1):
+//   (1 + alpha_i) h'_i = h~_i + dep_i + alpha_i h'_r(i),
+//   dep_i = G / A_i * sum over the strict upstream of i of (h~_k - h'_k).
+// Round k takes the eroded amounts from h^(k), sums them exactly (64-bit
+// fixed point, 2^-32 units, integer atomics), and solves the same affine
+// system as the plain step (e_coef / e_jump in terrain.slang) with
+// h + dep in place of h. A fixed number of rounds is a fixed sequence of
+// exact or deterministic operations. Lakes and the map edge are terminal:
+// their own q is 0 and they get no dep.
+
+// b0 = h, b1 = h^(k), b2 = p (count = terminal) -> b3 = q (int64, 2 words per cell).
+KERNEL void s_q(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    int64_t q = 0;
+    if (ld(b2, i) != pc.count)
+    {
+        float hs = asfloat(ld(b0, i)) + asfloat(pc.mode);   // h + dt U
+        float diff = hs - asfloat(ld(b1, i));
+        q = int64_t(diff * 4294967296.0f);                  // exact scaling, truncation toward zero
+    }
+    b3.Store2(i * 8u, uint2(uint(uint64_t(q)), uint(uint64_t(q) >> 32)));
+}
+
+// S'(p(j)) += S(j) for one doubling round. b0 = P, b1 = S (in), b2 = S' (copy of S).
+KERNEL void s_accum(uint3 id : SV_DispatchThreadID)
+{
+    uint j = id.x;
+    if (j >= pc.count)
+        return;
+    uint p = ld(b0, j);
+    if (p != pc.count)
+    {
+        uint2 v = b1.Load2(j * 8u);
+        b2.InterlockedAddU64(p * 8u, (uint64_t(v.y) << 32) | uint64_t(v.x));
+    }
+}
+
+// b0 = S (subtree sums), b1 = q, b2 = p -> b3 = D = (S - q) * 2^-32 as float (0 on terminal cells).
+KERNEL void s_strict(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    float d = 0.0f;
+    if (ld(b2, i) != pc.count)
+    {
+        uint2 s = b0.Load2(i * 8u), q = b1.Load2(i * 8u);
+        int64_t up = int64_t((uint64_t(s.y) << 32) | uint64_t(s.x)) - int64_t((uint64_t(q.y) << 32) | uint64_t(q.x));
+        d = float(up) * asfloat(0x2F800000u);             // * 2^-32, exact
+    }
+    st(b3, i, asuint(d));
+}
+
+// b0 = h, b1 = D, b2 = area -> b3 = h + G * D / A (G = pc.seed as float bits).
+KERNEL void s_hh(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    float dep = softDivFast(asfloat(pc.seed) * asfloat(ld(b1, i)), float(ld(b2, i)));
+    st(b3, i, asuint(asfloat(ld(b0, i)) + dep));
 }
