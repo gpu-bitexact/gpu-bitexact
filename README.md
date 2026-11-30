@@ -118,6 +118,8 @@ The exit code is 0 if at least one hardware device passed. Options:
   paths, host names or serial numbers.
 - `--bench` adds how much slower each software function is than the hardware
   instruction.
+- [`tools/SelfTestCpp`](tools/SelfTestCpp) is the same self-test as one static C++
+  executable, for machines without .NET. Its summary has the same fields.
 
 ### Use the library
 

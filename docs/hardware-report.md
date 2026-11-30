@@ -13,6 +13,11 @@ $env:VULKAN_SDK = 'C:\VulkanSDK\1.4.363.0'      # any recent SDK with slangc
 dotnet run --project tools/SelfTest -c Release -- --json report.json --md report.md --bench
 ```
 
+Without .NET: `tools/SelfTestCpp` builds the same self-test as one static
+executable (`./tools/SelfTestCpp/build.ps1`, then
+`bitexact-selftest-cpp.exe --json report.json --md report.md --bench`); its
+summary has the same fields plus an fBm time and a 1024² depression check.
+
 `--bench` adds about a minute per device and measures the software functions
 against the hardware instructions. Leave it out on a battery-powered machine
 or if timing is not wanted.

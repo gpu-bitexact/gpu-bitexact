@@ -7,3 +7,7 @@ examples/**/*.spv
 examples/**/reference.cpp
 examples/**/minimal
 examples/**/minimal.exe
+tools/SelfTestCpp/reference.cpp
+tools/SelfTestCpp/spirv_blobs.h
+tools/SelfTestCpp/obj/
+tools/SelfTestCpp/bitexact-selftest-cpp*
