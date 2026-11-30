@@ -171,7 +171,9 @@ recorded ([results](results/2026-11-30-round9-external-v3.md)).
   meant to fail (through slangc's GLSL back end, and contraction allowed)
   fail on both, as on every GPU.
 - **Device matrix.** LLPC moves from "rejected" to "passes with RTE".
-  Intel UHD (Tiger Lake) stays rejected: its v3 data have not arrived.
+  Intel UHD (Tiger Lake, driver 30.0.101.1660) stays rejected. It is not
+  pursued for now (Intel testers are hard to find); the self-test sends it
+  to the CPU path, and a new report would reopen it.
 
 ## Open questions after round 9
 
@@ -182,8 +184,9 @@ recorded ([results](results/2026-11-30-round9-external-v3.md)).
 - **A proven bound for components.** Without one, the fallback stays
   necessary.
 - **Carried over.** The Borůvka scratch for a 1 GB budget at 4096²; the AMD
-  GPU-time increase at 1024²; the Intel UHD fBm mismatch (waiting for the v3
-  data); NVIDIA's wrong values with real calls (R7.3).
+  GPU-time increase at 1024²; NVIDIA's wrong values with real calls (R7.3).
+- **Set aside.** The Intel UHD fBm mismatch: not pursued until an Intel
+  user reports (the self-test rejects the device).
 
 # Report, round 8 (2026-11-30): GPU-driven pipeline, compact buffers, division without hardware division
 

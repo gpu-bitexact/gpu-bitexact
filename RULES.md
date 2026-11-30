@@ -704,9 +704,13 @@ Rules can be broken by a driver update. Ship a self-test:
       there: the audit rejects it.
     - The same RX 9070 XT through Dozen (Vulkan on D3D12), and AMD with the
       proprietary shader compiler (RDNA2, 26.11.2), pass.
-  - Rejected: Intel UHD Graphics on Tiger Lake (0x9A60, driver 0.404.1660,
-    Vulkan 1.3.205). It differs in 3 fBm entries of 64, and the cause is
-    not yet known. These devices get the CPU path.
+  - Rejected, not pursued: Intel UHD Graphics on Tiger Lake (0x9A60) with an old
+    driver (Windows 30.0.101.1660, reported to Vulkan as 0.404.1660;
+    Vulkan 1.3.205) differs in 3 fBm entries of 64. The cause was not
+    investigated, and it is not pursued for now: Intel testers are hard to
+    find. The self-test rejects the device, and the application uses the
+    CPU path there. Hardware reports from Intel GPUs are welcome; the
+    mismatch will be looked at once someone reports it.
   - Passing: NVIDIA Ampere (desktop and laptop, 576.88 and 610.74) and
     Blackwell (610.88). The 1024² depression pipeline was bit-identical on
     every device that could run it, the two LLPC devices included (with and

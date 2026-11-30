@@ -31,6 +31,10 @@ Library unchanged (0.8.0).
 
 ### Results
 
+- Intel UHD (Tiger Lake, driver 30.0.101.1660): the 3/64 fBm mismatch is not
+  pursued for now. The self-test rejects the device (CPU path); hardware
+  reports are welcome.
+
 - Self-test v3 on AMD LLPC (Radeon 880M 25.12.1, RX 9070 XT 26.11.2): YES,
   all probe entries and the 1024² depressions identical. The control
   without float controls still fails entry 3, so the RTE declaration is the

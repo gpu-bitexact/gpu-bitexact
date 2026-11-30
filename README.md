@@ -329,8 +329,19 @@ lavapipe; see [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 ## Results from other hardware
 
-Intel, Apple (through MoltenVK), mobile GPUs, Linux drivers (RADV, NVK, ANV)
-and older generations have not been measured.
+External testers have run the self-test on NVIDIA Ampere and Blackwell,
+AMD RDNA2 to RDNA4 (both AMD shader compilers) and one Intel GPU
+(REPORT, rounds 7 and 9).
+
+**Intel.** On Intel UHD Graphics of Tiger Lake with an old driver (Windows
+30.0.101.1660), 3 of 64 fBm entries differ. The cause was not investigated,
+and it is not pursued for now. The self-test rejects that device, so an
+application falls back to the CPU path there. If you have an Intel GPU,
+a hardware report is welcome; the mismatch will be looked at once someone
+reports it.
+
+Apple (through MoltenVK), mobile GPUs, Linux drivers (RADV, NVK, ANV) and
+older generations have not been measured.
 [docs/hardware-report.md](docs/hardware-report.md) says what to run, what
 the summary contains, and gives a report template.
 
