@@ -62,6 +62,7 @@ static void disableImplicitLayers() { setenv("VK_LOADER_LAYERS_DISABLE", "~impli
 #endif
 
 extern "C" void bx_ref_probe(uint32_t* inp, uint32_t* outp, int32_t n);
+extern "C" void bx_ref_detail(uint32_t* inp, uint32_t* outp, int32_t n);
 
 static PFN_vkGetInstanceProcAddr gipa;
 #define VKF(name) static PFN_##name name;
@@ -180,7 +181,8 @@ static void freeBufs(Dev& d)
     d.bufs.clear();
 }
 
-static bool open(Dev& d, VkPhysicalDevice pd, bool int64Atomics)
+// fc2: enable VK_KHR_shader_float_controls2 (diagnostic device only).
+static bool open(Dev& d, VkPhysicalDevice pd, bool int64Atomics, bool fc2 = false)
 {
     d.pd = pd;
     uint32_t nq = 0;
@@ -204,7 +206,16 @@ static bool open(Dev& d, VkPhysicalDevice pd, bool int64Atomics)
     VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
     f2.pNext = &f12;
     if (int64Atomics) { f2.features.shaderInt64 = VK_TRUE; f12.shaderBufferInt64Atomics = VK_TRUE; }
+    VkPhysicalDeviceShaderFloatControls2FeaturesKHR ffc2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES_KHR };
+    const char* fc2Ext = VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME;
     VkDeviceCreateInfo dci{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
+    if (fc2)
+    {
+        ffc2.shaderFloatControls2 = VK_TRUE;
+        f12.pNext = &ffc2;
+        dci.enabledExtensionCount = 1;
+        dci.ppEnabledExtensionNames = &fc2Ext;
+    }
     dci.pNext = &f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
@@ -407,7 +418,7 @@ static uint32_t* ctlWords(Buf* b) { return (uint32_t*)b->map; }
 
 // ------------------------------------------------------------------ probe
 
-struct Probe { bool ran = false, passed = false; int lanes[4]{}; double ms = 0; std::string reason; };
+struct Probe { bool ran = false, passed = false; int lanes[4]{}; double ms = 0; std::string reason; std::vector<uint32_t> got; };
 static const char* kLaneNames[4] = { "contraction", "fbm", "softmath", "integer" };
 
 static Probe runProbe(Dev& d, const std::vector<uint32_t>& want)
@@ -424,8 +435,9 @@ static Probe runProbe(Dev& d, const std::vector<uint32_t>& want)
     for (int i = 0; i < 256; i++) ((uint32_t*)out->map)[i] = 0xDEADBEEFu;
     std::vector<Step> st{ { pp, { in, out, nullptr, nullptr }, { 64, 0, 0, 0 }, 1, nullptr } };
     if (!run(d, st)) { p.reason = d.error; return p; }
+    p.got.assign((uint32_t*)out->map, (uint32_t*)out->map + 256);
     for (int i = 0; i < 256; i++)
-        if (((uint32_t*)out->map)[i] != want[i]) p.lanes[i % 4]++;
+        if (p.got[i] != want[i]) p.lanes[i % 4]++;
     p.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     p.ran = true;
     int bad = p.lanes[0] + p.lanes[1] + p.lanes[2] + p.lanes[3];
@@ -614,6 +626,232 @@ static DepResult depressions(Dev& d)
     return res;
 }
 
+// ------------------------------------------------------------------ diagnostics
+// detail.slang: the probe split into its parts (kDetailWords words per probe
+// entry, names below), compiled and patched several ways. A failing device
+// report then names the function, the input and both results, and shows
+// whether an explicit float-controls mode, another SPIR-V emitter or no
+// optimisation changes the outcome. Not part of the verdict.
+
+static const int kDetailWords = 176, kNoiseFirst = 20, kNoiseWords = 22, kSinFirst = 152, kExpFirst = 159, kInfoFirst = 163, kFixFirst = 168;
+
+static std::string detailName(int k)
+{
+    static const char* base[20] = { "a*b+c", "fbm3(a,b,c,w,6)", "softDivBits(x,y)", "softSqrtBits(y)", "softSin(c)", "softExp2(a*0.25)",
+                                    "softDivFastBits(y,x)", "softSqrtFastBits(z)", "floorMod(int(w),7)", "float(int(w))", "gradNoise3Q",
+                                    "fbm octave 0 gradNoise3", "fbm octave 1 gradNoise3", "fbm octave 2 gradNoise3", "fbm octave 3 gradNoise3",
+                                    "fbm octave 4 gradNoise3", "fbm octave 5 gradNoise3", "fbm sum (octave loop)", "a*0.25", "floor(c)" };
+    static const char* noise[22] = { "floor(x)", "floor(y)", "floor(z)", "int(floor(x))", "int(floor(y))", "int(floor(z))", "dx=x-floor(x)",
+                                     "dy", "dz", "u=fade5(dx)", "v=fade5(dy)", "w=fade5(dz)", "n000=grad3", "n100", "n010", "n110", "n001",
+                                     "n101", "n011", "n111", "a=lerp(lerp(n000,n100,u),lerp(n010,n110,u),v)", "b=lerp(..z+1..)" };
+    static const char* sinp[7] = { "softSin n=floor(x*2/pi+0.5)", "softSin r (Cody-Waite)", "softSin n mod 4", "softSin quadrant", "softSin z=r*r",
+                                   "softSin sin polynomial", "softSin cos polynomial" };
+    static const char* expp[4] = { "softExp2 n=floor(x+0.5)", "softExp2 f=x-n", "softExp2 polynomial", "softExp2 exponent field" };
+    static const char* info[5] = { "info: softDivFast path", "info: softSqrtFast path", "info: hardware div estimate",
+                                   "info: hardware sqrt estimate", "info: hardware sqrt(z)" };
+    if (k < kNoiseFirst) return base[k];
+    if (k < kSinFirst) return fmt("octave %d %s", (k - kNoiseFirst) / kNoiseWords, noise[(k - kNoiseFirst) % kNoiseWords]);
+    if (k < kExpFirst) return sinp[k - kSinFirst];
+    if (k < kInfoFirst) return expp[k - kExpFirst];
+    if (k < kInfoFirst + 5) return info[k - kInfoFirst];
+    static const char* fix[8] = { "fix 1 softSin (select barrier, last products)", "fix 1 softExp2 (select barrier, last product)",
+                                  "fix 2 softSin (min barrier, last products)", "fix 2 softExp2 (min barrier, last product)",
+                                  "fix 3 softSin (select barrier, every product)", "fix 3 softExp2 (select barrier, every product)",
+                                  "fix 1 softmath lane", "fix 3 softmath lane" };
+    if (k >= kFixFirst && k < kFixFirst + 8) return fix[k - kFixFirst];
+    return "unused";
+}
+
+// SPIR-V patches: explicit float-controls execution modes on every entry point.
+enum : unsigned { P_RTE = 1, P_SZINP = 2, P_FASTMATH_NONE = 4 };
+
+static std::vector<uint32_t> patchSpv(const uint32_t* w, size_t n, unsigned flags)
+{
+    if (n < 5 || w[0] != 0x07230203u) return {};
+    uint32_t bound = w[3], f32 = 0, u32 = 0, zero = 0;
+    size_t lastCap = 0, lastExt = 0, lastMode = 0, afterInt = 0;
+    std::vector<uint32_t> entries;
+    for (size_t i = 5; i < n;)
+    {
+        uint32_t op = w[i] & 0xFFFFu, len = w[i] >> 16;
+        if (len == 0 || i + len > n) return {};
+        if (op == 17) lastCap = i + len;                                   // OpCapability
+        if (op == 10) lastExt = i + len;                                   // OpExtension
+        if (op == 15) { entries.push_back(w[i + 2]); lastMode = i + len; } // OpEntryPoint
+        if (op == 16 || op == 331) lastMode = i + len;                     // OpExecutionMode(Id)
+        if (op == 22 && len >= 3 && w[i + 2] == 32) f32 = w[i + 1];        // OpTypeFloat 32
+        if (op == 21 && len == 4 && w[i + 2] == 32 && w[i + 3] == 0 && !u32) { u32 = w[i + 1]; afterInt = i + len; }
+        if (op == 43 && len == 4 && u32 && w[i + 1] == u32 && w[i + 3] == 0 && !zero) zero = w[i + 2];
+        i += len;
+    }
+    if (!lastCap || !lastMode || entries.empty()) return {};
+    std::map<size_t, std::vector<uint32_t>> ins;
+    auto cap = [&](uint32_t c) { ins[lastCap].insert(ins[lastCap].end(), { (2u << 16) | 17u, c }); };
+    if (flags & P_RTE) cap(4467);                                          // RoundingModeRTE
+    if (flags & P_SZINP) cap(4466);                                        // SignedZeroInfNanPreserve
+    if (flags & P_FASTMATH_NONE)
+    {
+        if (!f32 || !u32) return {};
+        cap(6029);                                                         // FloatControls2
+        const char ext[24] = "SPV_KHR_float_controls2";
+        std::vector<uint32_t> e{ (7u << 16) | 10u, 0, 0, 0, 0, 0, 0 };
+        std::memcpy(&e[1], ext, 24);
+        auto& at = ins[lastExt ? lastExt : lastCap];
+        at.insert(at.end(), e.begin(), e.end());
+        if (!zero) { zero = bound++; ins[afterInt].insert(ins[afterInt].end(), { (4u << 16) | 43u, u32, zero, 0u }); }
+    }
+    for (uint32_t ep : entries)
+    {
+        auto& at = ins[lastMode];
+        if (flags & P_RTE) at.insert(at.end(), { (4u << 16) | 16u, ep, 4462u, 32u });
+        if (flags & P_SZINP) at.insert(at.end(), { (4u << 16) | 16u, ep, 4461u, 32u });
+        if (flags & P_FASTMATH_NONE) at.insert(at.end(), { (5u << 16) | 331u, ep, 6028u, f32, zero }); // FPFastMathDefault f32 None
+    }
+    // SPV_KHR_float_controls2 does not allow NoContraction together with
+    // FPFastMathDefault: each NoContraction becomes FPFastMathMode None.
+    std::vector<uint32_t> out(w, w + 5);
+    for (size_t i = 5; i <= n;)
+    {
+        auto it = ins.find(i);
+        if (it != ins.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+        if (i == n) break;
+        uint32_t op = w[i] & 0xFFFFu, len = w[i] >> 16;
+        if ((flags & P_FASTMATH_NONE) && op == 71 && len == 3 && w[i + 2] == 42)    // OpDecorate %x NoContraction
+            out.insert(out.end(), { (4u << 16) | 71u, w[i + 1], 40u, 0u });          // OpDecorate %x FPFastMathMode None
+        else
+            out.insert(out.end(), w + i, w + i + len);
+        i += len;
+    }
+    out[3] = bound;
+    return out;
+}
+
+enum : unsigned { N_DP = 1, N_FTZ = 2, N_RTE = 4, N_SZ = 8, N_FC2 = 16 };
+struct Variant
+{
+    const char* name;
+    const char* what;
+    const uint32_t* probe; size_t probeBytes;
+    const uint32_t* detail; size_t detailBytes;
+    unsigned patch, needs;
+    bool control;   // contraction allowed on purpose: shows what fusing changes
+};
+#define BLOB(x) kSpv_##x, sizeof kSpv_##x
+static const Variant kVariants[] = {
+    { "precise", "as shipped: slangc -fp-mode precise (NoContraction), no float-controls mode", BLOB(d_precise), BLOB(d_precise), 0, 0, false },
+    { "denorm-preserve", "+ DenormPreserve 32 (-denorm-mode-fp32 preserve)", BLOB(d_preserve), BLOB(d_preserve), 0, N_DP, false },
+    { "denorm-ftz", "+ DenormFlushToZero 32 (-denorm-mode-fp32 ftz)", BLOB(d_ftz), BLOB(d_ftz), 0, N_FTZ, false },
+    { "rte", "+ RoundingModeRTE 32 (SPIR-V patch)", BLOB(d_precise), BLOB(d_precise), P_RTE, N_RTE, false },
+    { "all-float-controls", "+ DenormPreserve, RoundingModeRTE, SignedZeroInfNanPreserve 32", BLOB(d_preserve), BLOB(d_preserve), P_RTE | P_SZINP, N_DP | N_RTE | N_SZ, false },
+    { "fastmath-none", "float_controls2: FPFastMathDefault 32 None, and FPFastMathMode None in place of every NoContraction", BLOB(d_precise), BLOB(d_precise), P_FASTMATH_NONE, N_FC2, false },
+    { "inline-estimates", "hardware estimates inlined (as in the library kernels; no -DBX_AUDIT)", BLOB(d_inline), BLOB(d_inline), 0, 0, false },
+    { "via-glsl", "control: slangc -emit-spirv-via-glsl (glslang back end, SPIR-V 1.0); its SPIR-V has no NoContraction, so fusing shows here", BLOB(d_glsl_probe), BLOB(d_glsl_detail), 0, 0, true },
+    { "O0", "slangc -O0 (no slangc optimisation)", BLOB(d_o0), BLOB(d_o0), 0, 0, false },
+    { "contraction-allowed", "control: -fp-mode default (no NoContraction); differences are expected where the driver fuses", BLOB(d_default), BLOB(d_default), 0, 0, true },
+};
+
+struct Mismatch { int entry, part; uint32_t gpu, cpu; };
+struct VariantResult
+{
+    const Variant* v = nullptr;
+    bool ran = false;
+    std::string reason;
+    int lanes[4]{};            // probe kernel of this compilation, per lane
+    int detailParts = 0;       // differing parts of the library code (informational words and fix candidates excluded)
+    int fixDiffs[8]{};         // per fix-candidate word: entries that differ
+    std::vector<Mismatch> mis; // the first kMaxListed
+    int infoPathDiffs = 0, infoEstimateDiffs = 0;
+    uint32_t estMaxUlp[3]{};   // div estimate, sqrt estimate, sqrt(z): largest distance to the CPU in ulps
+};
+static const size_t kMaxListed = 160;
+
+static uint32_t ulpDist(uint32_t a, uint32_t b)
+{
+    auto key = [](uint32_t x) { return (x & 0x80000000u) ? 0x80000000u - (x & 0x7FFFFFFFu) : 0x80000000u + x; };
+    uint32_t ka = key(a), kb = key(b);
+    return ka > kb ? ka - kb : kb - ka;
+}
+
+static VariantResult runVariant(Dev& d, const Variant& v, unsigned have, const std::vector<uint32_t>& wantProbe,
+                                const std::vector<uint32_t>& wantDetail, std::deque<std::vector<uint32_t>>& keep)
+{
+    VariantResult r;
+    r.v = &v;
+    if ((v.needs & have) != v.needs)
+    {
+        std::string miss;
+        const char* names[5] = { "shaderDenormPreserveFloat32", "shaderDenormFlushToZeroFloat32", "shaderRoundingModeRTEFloat32",
+                                 "shaderSignedZeroInfNanPreserveFloat32", "shaderFloatControls2" };
+        for (int b = 0; b < 5; b++)
+            if ((v.needs & (1u << b)) && !(have & (1u << b))) miss += (miss.empty() ? "" : ", ") + std::string(names[b]);
+        r.reason = "not supported by the device (" + miss + ")";
+        return r;
+    }
+    d.error.clear();
+    auto module = [&](const uint32_t* w, size_t bytes) -> int {
+        if (!v.patch) return loadModule(d, w, bytes);
+        keep.push_back(patchSpv(w, bytes / 4, v.patch));
+        if (keep.back().empty()) { d.fail("SPIR-V patch failed"); return -1; }
+        return loadModule(d, keep.back().data(), keep.back().size() * 4);
+    };
+    int mp = module(v.probe, v.probeBytes);
+    int md = v.detail == v.probe ? mp : module(v.detail, v.detailBytes);
+    if (mp < 0 || md < 0) { r.reason = d.error; return r; }
+    VkPipeline pp = pipe(d, mp, "probe"), pd = pipe(d, md, "detail");
+    Buf* in = temp(d, 64 * 4, true);
+    Buf* out = temp(d, 64 * 4, true);
+    Buf* det = temp(d, 64 * kDetailWords, true);
+    if (!pp || !pd || !in || !out || !det) { r.reason = d.error.empty() ? "pipeline creation failed" : d.error; return r; }
+    std::memcpy(in->map, kProbeInputs, sizeof kProbeInputs);
+    for (int i = 0; i < 256; i++) ((uint32_t*)out->map)[i] = 0xDEADBEEFu;
+    for (int i = 0; i < 64 * kDetailWords; i++) ((uint32_t*)det->map)[i] = 0xDEADBEEFu;
+    std::vector<Step> st{ { pp, { in, out, nullptr, nullptr }, { 64, 0, 0, 0 }, 1, nullptr },
+                          { pd, { in, nullptr, det, nullptr }, { 64, 0, 0, 0 }, 1, nullptr } };
+    if (!run(d, st)) { r.reason = d.error; return r; }
+    const uint32_t* po = (const uint32_t*)out->map;
+    const uint32_t* dv = (const uint32_t*)det->map;
+    for (int i = 0; i < 256; i++)
+        if (po[i] != wantProbe[i]) r.lanes[i % 4]++;
+    for (int e = 0; e < 64; e++)
+        for (int k = 0; k < kDetailWords; k++)
+        {
+            uint32_t g = dv[e * kDetailWords + k], c = wantDetail[e * kDetailWords + k];
+            if (k >= kFixFirst)
+            {
+                if (g != c)
+                {
+                    r.fixDiffs[k - kFixFirst]++;
+                    if (r.mis.size() < kMaxListed) r.mis.push_back({ e, k, g, c });
+                }
+                continue;
+            }
+            if (k >= kInfoFirst)
+            {
+                if (k < kInfoFirst + 2) r.infoPathDiffs += g != c;
+                else if (k < kInfoFirst + 5)
+                {
+                    r.infoEstimateDiffs += g != c;
+                    auto nan = [](uint32_t x) { return (x & 0x7FFFFFFFu) > 0x7F800000u; };
+                    if (!nan(g) && !nan(c)) r.estMaxUlp[k - kInfoFirst - 2] = std::max(r.estMaxUlp[k - kInfoFirst - 2], ulpDist(g, c));
+                }
+                continue;
+            }
+            if (g == c) continue;
+            r.detailParts++;
+            if (r.mis.size() < kMaxListed) r.mis.push_back({ e, k, g, c });
+        }
+    r.ran = true;
+    return r;
+}
+
+static std::string laneText(const int* lanes)
+{
+    std::string s;
+    for (int k = 0; k < 4; k++)
+        if (lanes[k]) s += (s.empty() ? "" : ", ") + fmt("%s %d/64", kLaneNames[k], lanes[k]);
+    return s.empty() ? "probe identical" : "probe differs: " + s;
+}
+
 // ------------------------------------------------------------------ summary
 
 static std::string jsonStr(const std::string& s)
@@ -630,14 +868,25 @@ static std::string jsonStr(const std::string& s)
 static const char* jb(bool b) { return b ? "true" : "false"; }
 static std::string ver(uint32_t v) { return fmt("%u.%u.%u", VK_API_VERSION_MAJOR(v), VK_API_VERSION_MINOR(v), VK_API_VERSION_PATCH(v)); }
 static std::string trimTo(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(0, n - 1) + "~"; }
+static std::string hex8(uint32_t v) { return fmt("\"%08X\"", v); }
+static std::string inputBits(int e)
+{
+    return "[" + hex8(kProbeInputs[4 * e]) + ", " + hex8(kProbeInputs[4 * e + 1]) + ", " + hex8(kProbeInputs[4 * e + 2]) + ", " + hex8(kProbeInputs[4 * e + 3]) + "]";
+}
 
 struct Row
 {
     int index;
     std::string name, vendor, type, driverName, driverInfo, driverVersion, api, conformance, verdict;
     uint32_t vendorId, deviceId, denormIndep;
-    bool dp, ftz, rte, szinp, fma, int64, atom64;
+    bool dp, ftz, rte, szinp, fma, int64, atom64, fc2;
+    uint32_t driverId;
+    uint8_t devUuid[16], drvUuid[16];
+    int duplicateOf = -1, sameGpuAs = -1;   // earlier entry with the same device and driver UUID / the same device UUID only
     Probe probe;
+    bool diagRan = false;
+    std::string diagSkipped;
+    std::vector<VariantResult> variants;
     bool benched = false;
     std::vector<Ratio> ratios;
     double fbmUs = 0;
@@ -647,13 +896,30 @@ struct Row
 int main(int argc, char** argv)
 {
     const char *jsonPath = nullptr, *mdPath = nullptr;
-    bool doBench = false;
+    bool doBench = false, doDiag = true;
     for (int i = 1; i < argc; i++)
     {
         if (!std::strcmp(argv[i], "--bench")) doBench = true;
+        else if (!std::strcmp(argv[i], "--no-diag")) doDiag = false;
+        else if (!std::strcmp(argv[i], "--dump-spirv") && i + 1 < argc)
+        {
+            // Development aid: write the diagnostic modules as the devices get them (for spirv-val).
+            std::string dir = argv[++i];
+            for (const Variant& v : kVariants)
+                for (int e = 0; e < 2; e++)
+                {
+                    const uint32_t* w = e ? v.detail : v.probe;
+                    size_t bytes = e ? v.detailBytes : v.probeBytes;
+                    if (e && w == v.probe) continue;
+                    std::vector<uint32_t> out = v.patch ? patchSpv(w, bytes / 4, v.patch) : std::vector<uint32_t>(w, w + bytes / 4);
+                    std::string f = dir + "/" + v.name + (e ? ".detail" : "") + ".spv";
+                    if (FILE* fp = std::fopen(f.c_str(), "wb")) { std::fwrite(out.data(), 4, out.size(), fp); std::fclose(fp); }
+                }
+            return 0;
+        }
         else if (!std::strcmp(argv[i], "--json") && i + 1 < argc) jsonPath = argv[++i];
         else if (!std::strcmp(argv[i], "--md") && i + 1 < argc) mdPath = argv[++i];
-        else { std::printf("usage: bitexact-selftest-cpp [--json <file>] [--md <file>] [--bench]\n"); return 2; }
+        else { std::printf("usage: bitexact-selftest-cpp [--json <file>] [--md <file>] [--bench] [--no-diag]\n"); return 2; }
     }
 
     // CPU reference (generated from the same Slang by slangc), pinned by the C# digest.
@@ -661,6 +927,15 @@ int main(int argc, char** argv)
     bx_ref_probe(in.data(), want.data(), 64);
     uint64_t digest = fnv(want.data(), 256);
     bool cpuOk = digest == kProbeDigest;
+    std::vector<uint32_t> wantDetail(64 * kDetailWords);
+    bx_ref_detail(in.data(), wantDetail.data(), 64);
+    for (int e = 0; e < 64; e++)    // the parts must reproduce the probe's fBm
+    {
+        const uint32_t* w = &wantDetail[e * kDetailWords];
+        cpuOk &= w[1] == want[4 * e + 1] && w[17] == want[4 * e + 1];
+        for (int m = 0; m < 3; m++) cpuOk &= w[kFixFirst + 2 * m] == w[4] && w[kFixFirst + 2 * m + 1] == w[5];
+        cpuOk &= w[kFixFirst + 6] == want[4 * e + 2] && w[kFixFirst + 7] == want[4 * e + 2];
+    }
     std::printf("CPU reference: %s\n", cpuOk ? "OK" : fmt("BROKEN (digest 0x%016llX; was it compiled with contraction?)", (unsigned long long)digest).c_str());
     std::printf("SPIR-V: selftest.precise.spv (embedded, FNV-1a 0x%016llX)\n\n", (unsigned long long)fnv(kSpv_selftest, sizeof kSpv_selftest / 4));
 
@@ -691,8 +966,10 @@ int main(int argc, char** argv)
         Row r{};
         r.index = (int)i;
         VkPhysicalDeviceVulkan12Properties p12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES };
+        VkPhysicalDeviceVulkan11Properties p11{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES };
         VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 };
-        p2.pNext = &p12;
+        p2.pNext = &p11;
+        p11.pNext = &p12;
         vkGetPhysicalDeviceProperties2(pds[i], &p2);
         const auto& pr = p2.properties;
         r.name = pr.deviceName;
@@ -718,6 +995,9 @@ int main(int argc, char** argv)
         default: r.type = "other";
         }
         r.driverName = p12.driverName;
+        r.driverId = (uint32_t)p12.driverID;
+        std::memcpy(r.devUuid, p11.deviceUUID, 16);   // compared only, never printed
+        std::memcpy(r.drvUuid, p11.driverUUID, 16);
         r.driverInfo = p12.driverInfo;
         uint32_t dv = pr.driverVersion;
         r.driverVersion = pr.vendorID == 0x10DE ? fmt("%u.%u.%u.%u", dv >> 22, (dv >> 14) & 0xFF, (dv >> 6) & 0xFF, dv & 0x3F) : ver(dv);
@@ -732,14 +1012,19 @@ int main(int argc, char** argv)
         vkEnumerateDeviceExtensionProperties(pds[i], nullptr, &ne, nullptr);
         std::vector<VkExtensionProperties> ex(ne);
         vkEnumerateDeviceExtensionProperties(pds[i], nullptr, &ne, ex.data());
-        bool hasFma = false;
+        bool hasFma = false, hasFc2 = false;
         for (auto& e : ex) hasFma |= !std::strcmp(e.extensionName, "VK_KHR_shader_fma");
+        for (auto& e : ex) hasFc2 |= !std::strcmp(e.extensionName, VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME);
+        VkPhysicalDeviceShaderFloatControls2FeaturesKHR ffc2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT_CONTROLS_2_FEATURES_KHR };
         VkPhysicalDeviceShaderFmaFeaturesKHR ffma{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR };
         VkPhysicalDeviceVulkan12Features f12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
         VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
         f2.pNext = &f12;
-        if (hasFma) f12.pNext = &ffma;
+        void** tail = &f12.pNext;
+        if (hasFma) { *tail = &ffma; tail = &ffma.pNext; }
+        if (hasFc2) *tail = &ffc2;
         vkGetPhysicalDeviceFeatures2(pds[i], &f2);
+        r.fc2 = hasFc2 && ffc2.shaderFloatControls2;
         r.int64 = f2.features.shaderInt64;
         r.atom64 = f12.shaderBufferInt64Atomics;
         r.fma = hasFma && ffma.shaderFmaFloat32;
@@ -780,9 +1065,41 @@ int main(int argc, char** argv)
         close(d);
         std::printf("%-2d %-36s %-10s %-22s %-8s %-10s %s\n", r.index, trimTo(r.name, 36).c_str(), r.type.c_str(), trimTo(r.driverInfo, 22).c_str(),
                     r.api.c_str(), r.dp ? "can keep" : "may flush", r.verdict.c_str());
+        if (doDiag)
+        {
+            // A separate device, so the verdict above comes from the same device setup as before.
+            Dev dd;
+            unsigned have = (r.dp ? N_DP : 0) | (r.ftz ? N_FTZ : 0) | (r.rte ? N_RTE : 0) | (r.szinp ? N_SZ : 0) | (r.fc2 ? N_FC2 : 0);
+            if (!open(dd, pds[i], false, r.fc2)) r.diagSkipped = dd.error;
+            else
+            {
+                std::deque<std::vector<uint32_t>> keep;
+                for (const Variant& v : kVariants)
+                {
+                    r.variants.push_back(runVariant(dd, v, have, want, wantDetail, keep));
+                    freeBufs(dd);
+                    const VariantResult& vr = r.variants.back();
+                    std::printf("     %-20s %s\n", v.name, !vr.ran ? ("not run: " + vr.reason).c_str()
+                                : fmt("%s; parts differing %d", laneText(vr.lanes).c_str(), vr.detailParts).c_str());
+                }
+                r.diagRan = true;
+            }
+            close(dd);
+        }
         rows.push_back(r);
     }
     vkDestroyInstance(inst, nullptr);
+    for (size_t k = 0; k < rows.size(); k++)
+        for (size_t j = 0; j < k; j++)
+            if (!std::memcmp(rows[k].devUuid, rows[j].devUuid, 16))
+            {
+                if (!std::memcmp(rows[k].drvUuid, rows[j].drvUuid, 16)) { if (rows[k].duplicateOf < 0) rows[k].duplicateOf = (int)j; }
+                else if (rows[k].sameGpuAs < 0) rows[k].sameGpuAs = (int)j;
+            }
+    for (auto& r : rows)
+        if (r.duplicateOf >= 0 || r.sameGpuAs >= 0)
+            std::printf("note: device %d %s\n", r.index, r.duplicateOf >= 0 ? fmt("is listed again: same device and driver UUID as device %d (the driver is registered twice)", r.duplicateOf).c_str()
+                                                                         : fmt("is the same GPU as device %d with another driver", r.sameGpuAs).c_str());
     std::printf("\n%s\n", trusted > 0 ? fmt("%d device(s) can be used for bit-exact results; use the CPU path elsewhere.", trusted).c_str()
                                      : "No device passed: use the CPU path.");
 
@@ -809,6 +1126,7 @@ int main(int argc, char** argv)
     {
         std::string j = "{\n";
         j += "  \"tool\": \"bitexact-selftest-cpp\",\n";
+        j += "  \"version\": 2,\n";
         j += "  \"date\": " + jsonStr(date) + ",\n";
         j += "  \"os\": " + jsonStr(osName()) + ",\n";
         j += "  \"runtime\": " + jsonStr(runtime) + ",\n";
@@ -835,13 +1153,57 @@ int main(int argc, char** argv)
             j += fmt("      \"floatControls\": {\n        \"shaderDenormPreserveFloat32\": %s,\n        \"shaderDenormFlushToZeroFloat32\": %s,\n"
                      "        \"shaderRoundingModeRTEFloat32\": %s,\n        \"shaderSignedZeroInfNanPreserveFloat32\": %s,\n        \"denormBehaviorIndependence\": %u\n      },\n",
                      jb(r.dp), jb(r.ftz), jb(r.rte), jb(r.szinp), r.denormIndep);
-            j += fmt("      \"features\": {\n        \"VK_KHR_shader_fma.shaderFmaFloat32\": %s,\n        \"shaderInt64\": %s,\n        \"shaderBufferInt64Atomics\": %s\n      },\n",
-                     jb(r.fma), jb(r.int64), jb(r.atom64));
+            j += fmt("      \"features\": {\n        \"VK_KHR_shader_fma.shaderFmaFloat32\": %s,\n        \"shaderFloatControls2\": %s,\n        \"shaderInt64\": %s,\n        \"shaderBufferInt64Atomics\": %s\n      },\n",
+                     jb(r.fma), jb(r.fc2), jb(r.int64), jb(r.atom64));
+            j += fmt("      \"driverId\": %u,\n", r.driverId);
+            j += r.duplicateOf >= 0 ? fmt("      \"duplicateOf\": %d,\n", r.duplicateOf) : std::string("      \"duplicateOf\": null,\n");
+            j += r.sameGpuAs >= 0 ? fmt("      \"sameGpuOtherDriverAs\": %d,\n", r.sameGpuAs) : std::string("      \"sameGpuOtherDriverAs\": null,\n");
             if (!r.probe.ran) j += "      \"probe\": null,\n";
             else
-                j += fmt("      \"probe\": {\n        \"passed\": %s,\n        \"reason\": %s,\n        \"laneMismatches\": {\n          \"contraction\": %d,\n          \"fbm\": %d,\n          \"softmath\": %d,\n          \"integer\": %d\n        },\n        \"ms\": %.2f\n      },\n",
+            {
+                j += fmt("      \"probe\": {\n        \"passed\": %s,\n        \"reason\": %s,\n        \"laneMismatches\": {\n          \"contraction\": %d,\n          \"fbm\": %d,\n          \"softmath\": %d,\n          \"integer\": %d\n        },\n        \"ms\": %.2f,\n        \"mismatches\": [",
                          jb(r.probe.passed), jsonStr(r.probe.reason).c_str(), r.probe.lanes[0], r.probe.lanes[1], r.probe.lanes[2], r.probe.lanes[3], r.probe.ms);
+                bool first = true;
+                for (int i = 0; i < 256 && (int)r.probe.got.size() == 256; i++)
+                    if (r.probe.got[i] != want[i])
+                    {
+                        j += fmt("%s\n          { \"entry\": %d, \"lane\": \"%s\", \"input\": %s, \"gpu\": %s, \"cpu\": %s }", first ? "" : ",", i / 4, kLaneNames[i % 4],
+                                 inputBits(i / 4).c_str(), hex8(r.probe.got[i]).c_str(), hex8(want[i]).c_str());
+                        first = false;
+                    }
+                j += first ? "]\n      },\n" : "\n        ]\n      },\n";
+            }
             j += "      \"verdict\": " + jsonStr(r.verdict) + ",\n";
+            if (!r.diagRan) j += "      \"diagnostics\": " + (doDiag ? "{ \"ran\": false, \"reason\": " + jsonStr(r.diagSkipped) + " }" : std::string("null")) + ",\n";
+            else
+            {
+                j += "      \"diagnostics\": [";
+                for (size_t q = 0; q < r.variants.size(); q++)
+                {
+                    const VariantResult& vr = r.variants[q];
+                    j += (q ? ",\n" : "\n") + std::string("        {\n          \"variant\": ") + jsonStr(vr.v->name) + ",\n          \"what\": " + jsonStr(vr.v->what) + ",\n";
+                    j += fmt("          \"control\": %s,\n          \"ran\": %s,\n", jb(vr.v->control), jb(vr.ran));
+                    if (!vr.ran) { j += "          \"reason\": " + jsonStr(vr.reason) + "\n        }"; continue; }
+                    j += fmt("          \"probeLaneMismatches\": { \"contraction\": %d, \"fbm\": %d, \"softmath\": %d, \"integer\": %d },\n",
+                             vr.lanes[0], vr.lanes[1], vr.lanes[2], vr.lanes[3]);
+                    j += fmt("          \"partsDiffering\": %d,\n          \"fixCandidatesDiffering\": {", vr.detailParts);
+                    for (int f = 0; f < 8; f++) j += fmt("%s \"%s\": %d", f ? "," : "", detailName(kFixFirst + f).c_str(), vr.fixDiffs[f]);
+                    j += fmt(" },\n          \"info\": { \"fastPathChoicesDiffering\": %d, \"estimatesDiffering\": %d, \"divEstimateMaxUlp\": %u, \"sqrtEstimateMaxUlp\": %u, \"sqrtMaxUlp\": %u },\n",
+                             vr.infoPathDiffs, vr.infoEstimateDiffs, vr.estMaxUlp[0], vr.estMaxUlp[1], vr.estMaxUlp[2]);
+                    j += "          \"mismatches\": [";
+                    for (size_t m = 0; m < vr.mis.size(); m++)
+                    {
+                        const Mismatch& x = vr.mis[m];
+                        j += fmt("%s\n            { \"entry\": %d, \"part\": %s, \"input\": %s, \"gpu\": %s, \"cpu\": %s }", m ? "," : "", x.entry,
+                                 jsonStr(detailName(x.part)).c_str(), inputBits(x.entry).c_str(), hex8(x.gpu).c_str(), hex8(x.cpu).c_str());
+                    }
+                    j += vr.mis.empty() ? "]" : "\n          ]";
+                    int total = vr.detailParts;
+                    for (int f = 0; f < 8; f++) total += vr.fixDiffs[f];
+                    j += fmt(",\n          \"listed\": %d,\n          \"total\": %d\n        }", (int)vr.mis.size(), total);
+                }
+                j += "\n      ],\n";
+            }
             if (!r.benched) j += "      \"softwareOverHardware\": null,\n      \"fbmUs\": null,\n      \"depressions1024\": null\n    }";
             else
             {
@@ -875,6 +1237,26 @@ int main(int argc, char** argv)
             std::string probe = !r.probe.ran ? "not run" : r.probe.passed ? fmt("pass (%.2f ms)", r.probe.ms) : "fail: " + r.probe.reason;
             m += fmt("| %d | %s | %s | %s | %s | %s / %s | %s | %s | %s | %s | %s | %s |\n", r.index, r.name.c_str(), r.type.c_str(), r.driverInfo.c_str(), r.api.c_str(),
                      B(r.dp), B(r.ftz), B(r.rte), B(r.szinp), B(r.fma), B(r.atom64), probe.c_str(), r.verdict.c_str());
+        }
+        for (auto& r : rows)
+        {
+            if (r.duplicateOf >= 0) m += fmt("\nDevice %d has the same device and driver UUID as device %d: the driver is registered twice.\n", r.index, r.duplicateOf);
+            else if (r.sameGpuAs >= 0) m += fmt("\nDevice %d is the same GPU as device %d, with another driver.\n", r.index, r.sameGpuAs);
+        }
+        for (auto& r : rows)
+        {
+            if (!r.diagRan) continue;
+            m += "\nDiagnostics, " + r.name + fmt(" (device %d): the probe and its parts in other compilations\n\n", r.index);
+            m += "| variant | probe | parts differing | fix candidates differing (sin1 exp1 sin2 exp2 sin3 exp3 lane1 lane3) | first differences |\n|---|---|---|---|---|\n";
+            for (auto& vr : r.variants)
+            {
+                if (!vr.ran) { m += std::string("| ") + vr.v->name + " | not run: " + vr.reason + " | | | |\n"; continue; }
+                std::string fx, first;
+                for (int f = 0; f < 8; f++) fx += fmt("%s%d", f ? " " : "", vr.fixDiffs[f]);
+                for (size_t q = 0; q < vr.mis.size() && q < 4; q++)
+                    first += fmt("%s#%d %s: %08X, CPU %08X", q ? "; " : "", vr.mis[q].entry, detailName(vr.mis[q].part).c_str(), vr.mis[q].gpu, vr.mis[q].cpu);
+                m += fmt("| %s%s | %s | %d | %s | %s |\n", vr.v->name, vr.v->control ? " (control)" : "", laneText(vr.lanes).c_str(), vr.detailParts, fx.c_str(), first.c_str());
+            }
         }
         bool any = false;
         for (auto& r : rows) any |= r.benched;

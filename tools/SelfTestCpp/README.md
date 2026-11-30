@@ -19,6 +19,28 @@ people who test on hardware we do not have.
 - **Output:** `--json` and `--md` write the summary fields of the C# self-test
   ([docs/hardware-report.md](../../docs/hardware-report.md)). Extra fields:
   `fbmUs` and `depressions1024`.
+- **Diagnostics (version 2; `--no-diag` skips them):** `detail.slang` splits
+  the probe into its parts: the six softmath functions, the integer parts,
+  every fBm octave, and the intermediate values of `gradNoise3` (floors,
+  offsets, fades, the eight corner gradients, the lerps), `softSin` and
+  `softExp2`. It is compiled and patched ten ways (`kVariants` in
+  `selftest.cpp`): as shipped, with DenormPreserve, with FlushToZero, with
+  RoundingModeRTE (SPIR-V patch), with all float controls explicit, with
+  SPV_KHR_float_controls2 FPFastMathDefault/FPFastMathMode None in place of
+  NoContraction, with the hardware estimates inlined, with `-O0`, and two
+  controls without NoContraction (`-fp-mode default` and slangc's GLSL back
+  end, which drops NoContraction). Each runs on a separate device with
+  the same 64 inputs. Every part that differs from the CPU goes into
+  `result.json` with the entry, the input bits and both results. The
+  probe's own mismatches are listed the same way. The words from
+  `DETAIL_FIX_FIRST` on are fix candidates for the AMD softSin mismatch
+  (round 7). Devices listed twice are flagged (`duplicateOf`: same device
+  and driver UUID; `sameGpuOtherDriverAs`); the UUIDs themselves are not
+  written.
+- **`hypotheses`** (`build.ps1 -Hypotheses`): reruns the CPU reference with
+  x86 FTZ/DAZ, with FMA contraction everywhere, and with one multiply-add
+  site of softSin/softExp2 fused at a time, to match a device's mismatch
+  pattern. A development tool, not shipped.
 - **Not done:** the SPIR-V whitelist audit. The embedded
   `selftest.precise.spv` is the module that the C# self-test audits.
 

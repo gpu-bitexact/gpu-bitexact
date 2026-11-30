@@ -65,6 +65,18 @@ without NoContraction "a + b - a may be implemented as b", and that with it
   jondgoodwin/cone; we confirm it on 2026.17.)
 - `-fp-mode fast` produced byte-identical SPIR-V to `-fp-mode default`.
   [measured]
+- Do **not** compile through slangc's GLSL back end
+  (`-emit-spirv-via-glsl`). Even with `-fp-mode precise` its SPIR-V carries
+  no NoContraction at all: 0 decorations, against 661 in the direct build
+  of the same kernel. Both GPUs then fuse it exactly as with
+  `-fp-mode default`. [measured] (`results/2026-11-30-round7-external.md`)
+- SPV_KHR_float_controls2 is no extra layer on top of NoContraction:
+  `FPFastMathDefault` and NoContraction may not appear together (spirv-val
+  rejects the module). Its form of the same guarantee is
+  `FPFastMathMode None` on each operation plus `FPFastMathDefault 32 None`.
+  [measured] It gave results identical to NoContraction on NVIDIA 610.74,
+  AMD 26.11.2 and lavapipe. An invalid module with both was fused by
+  NVIDIA.
 - Check the binary, not the source, with the **whitelist audit**
   `SpirvAudit.Run(spv)` (`src/BitExact/SpirvAudit.cs`). Every instruction that
   produces a float in a function reachable from the entry points must be on a
@@ -156,6 +168,16 @@ expressions in the same order with binary32 floats.
 | `softAtan`, `softAtan2` | Cephes `atanf` reduction (uses `softDivFast`) and polynomial; C99 special cases for zeros and infinities; signs set on the bits | ≤3 ulp (atan2, exponents ±20) | identical for 2^32 pairs (every bit pattern as y, x hashed) |
 | `softPow` | log2\|x\| from the table as a double-float (renormalized before the product), Dekker's exact product with y, 2^(hi + lo); C99 special cases (negative x with integer y, zeros, infinities) | ≤1 ulp for x ∈ [0.5, 2], y ∈ [-8, 8], for x ∈ [1e-3, 1e3], y ∈ [-4, 4] and for x ∈ [e^-80, e^80], y ∈ [-1, 1] | identical for 2^32 pairs |
 | `softPowRational` | the round-2 version: 2^(y·log2\|x\|) in single floats | ≤9 / 42 / 84 ulp on the same three ranges; error grows with \|y·log2 x\| | identical for 2^32 pairs |
+
+"Identical for all 2^32 inputs" was measured on the two GPUs of this
+machine. On AMD's LLPC compiler (RDNA3.5 and RDNA4, round 7) the probe
+finds one softmath entry of 64 that differs. One fused add in the softSin
+polynomial, `s = r + (r*z)*P`, reproduces exactly that entry on the CPU.
+Self-test v2 carries the fix candidate: a compare-and-select after each
+product, which keeps the IEEE result. The library is not changed until a
+device confirms it ([measured] so far only on AMD's other compiler, where
+the select stops fusion even without NoContraction; NVIDIA fuses through
+it).
 
 **Tiers.** Every function in this library is deterministic: given the
 input bits, every device that passes the self-test returns the same output
@@ -625,6 +647,22 @@ Rules can be broken by a driver update. Ship a self-test:
   devices was [reported] in VMAFx #3302.
 - Keep a CPU-vs-GPU comparison test for every shader whose output affects
   shared state (world data, simulation). Purely visual shaders are exempt.
+- Devices the self-test rejects so far [measured, external testers,
+  `results/2026-11-30-round7-external.md`]. They get the CPU path:
+  - AMD with the LLPC compiler ("(LLPC)" in the driver info): Radeon 880M
+    (RDNA3.5, 25.12.1) and RX 9070 XT (RDNA4, 26.10.1). They differ in one
+    softmath entry of 64. The CPU experiments point at one fused add in
+    softSin (§4); v2 of the self-test checks that and a fix. The same
+    RX 9070 XT through Dozen (Vulkan on D3D12) passes. AMD with the
+    proprietary shader compiler (RDNA2, 26.11.2) passes.
+  - Intel UHD Graphics on Tiger Lake (0x9A60, driver 0.404.1660, Vulkan
+    1.3.205). It differs in 3 fBm entries of 64, and the cause is not yet
+    known.
+  - Passing so far: NVIDIA Ampere (desktop and laptop, 576.88 and 610.74)
+    and Blackwell (610.88). The 1024² depression pipeline was bit-identical
+    on every device that could run it, the two LLPC devices included.
+- A pass is per driver, not per GPU model. Run the probe again after a
+  driver update.
 - `tools/SelfTest` prints this verdict for every Vulkan device of a machine
   (hardware devices that pass, software devices, failures with the reason).
   `--json <file>` / `--md <file>` write a summary per device (model, driver,

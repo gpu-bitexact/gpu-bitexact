@@ -1,3 +1,135 @@
+# Report, round 7 (2026-11-30): external devices, self-test v2
+
+**Answer.** Three NVIDIA generations pass. Two AMD GPUs and one Intel GPU
+fail the probe, each in one lane. Both AMD failures follow the compiler
+(LLPC), not the GPU. The likely cause is one fused add in softSin, but GPU
+data must still confirm it. Self-test v2 collects that data and carries fix
+candidates. Until a fix is confirmed, the self-test rejects these devices,
+and they use the CPU path.
+
+## R7.1 External devices
+
+Testers ran `bitexact-selftest-cpp` v1 (round 6). Only the model, the driver
+and the result are recorded
+([results](results/2026-11-30-round7-external.md)).
+
+| GPU | driver (compiler) | API | probe | depressions 1024² |
+|---|---|---|---|---|
+| RTX 3080 Ti (Ampere, this machine) | 610.74 | 1.4.341 | YES | identical |
+| RTX 3050 Ti Laptop (Ampere) | 576.88 | 1.4.303 | YES | identical |
+| RTX 5080 (Blackwell) | 610.88 | 1.4.341 | YES | identical, 22.4 ms |
+| Radeon integrated (RDNA2, this machine) | 26.11.2 (proprietary shader compiler) | 1.4.315 | YES | identical |
+| Radeon 880M (RDNA3.5) | 25.12.1 (LLPC) | 1.4.349 | **NO: softmath 1/64** | identical |
+| RX 9070 XT (RDNA4) | 26.10.1 (LLPC) | 1.4.359 | **NO: softmath 1/64** | identical |
+| RX 9070 XT through Dozen (Mesa, Vulkan on D3D12) | Mesa 26.3.0-devel | 1.2.359 | YES | not run (no 64-bit atomics) |
+| UHD Graphics (Tiger Lake, 0x9A60) | 0.404.1660 | 1.3.205 | **NO: fbm 3/64** | not run (no shaderInt64) |
+
+- **AMD.** The two failing GPUs report "(LLPC)" in their driver info. The
+  passing one reports AMD's proprietary shader compiler. Dozen sends the
+  same RX 9070 XT through DXIL and AMD's D3D12 compiler, and it passes. So
+  the failure goes with LLPC, not with the hardware. The 1024² depression
+  pipeline is bit-identical on both LLPC devices. It uses no softSin.
+- **Intel.** The loader lists the GPU twice, with the same name, driver and
+  result. v2 tells whether this is one driver registered twice.
+- v1 reports only a count per lane, not the entry.
+
+## R7.2 What the counts allow (CPU experiments)
+
+`tools/SelfTestCpp/hypotheses` (`build.ps1 -Hypotheses`) reruns the CPU
+reference of the probe parts under changed rules.
+
+- **Global flushing.** x86 FTZ, DAZ, and both: 0 parts change.
+- **Global fusing.** FMA contraction everywhere changes 22 contraction
+  detectors, and both failing devices pass those. So neither cause is
+  global.
+- **AMD.** softSin and softExp2 were written out with 19 numbered
+  multiply-add sites, and each site was fused on its own. Only one site
+  gives exactly 1/64: the last add of the sine polynomial,
+  `s = r + (r*z)*P`, which changes entry 43 (c = 0x3F05B44D ≈ 0.5223).
+  Other sites change 0, 2, 3, 17 or 27 entries. Small-term fusions are
+  usually absorbed by the final rounding, so a fusion at one site can
+  produce a single mismatch.
+- **Intel.** Fused lerps and fused fade5, in any combination, change 29–43
+  of 64 fBm values, not 3. So the Intel failure is neither of these, nor
+  flushing.
+
+## R7.3 Self-test v2
+
+v2 (`tools/SelfTestCpp`, package `gbx-tester-v2.zip`, 1,119,118 bytes,
+SHA-256 `6553f69d…1d49`) keeps the v1 verdict and adds diagnostics:
+
+- **The probe's own mismatches.** For each one: entry, lane, input bits,
+  GPU bits and CPU bits.
+- **`detail.slang`.** The probe split into 163 parts: the six softmath
+  functions, the integer parts, every fBm octave, and the intermediate
+  values of gradNoise3, softSin and softExp2. Each differing part is listed
+  by name, with the input and both results.
+- **Ten compilations:**
+  - as shipped;
+  - with DenormPreserve;
+  - with FlushToZero;
+  - with RoundingModeRTE (SPIR-V patch);
+  - with all float controls explicit;
+  - with SPV_KHR_float_controls2 (`FPFastMathMode None` in place of every
+    NoContraction, plus `FPFastMathDefault None`);
+  - with the hardware estimates inlined;
+  - with `-O0`;
+  - two controls without NoContraction.
+- **Fix candidates.** softSin and softExp2 with a barrier between a product
+  and the add it feeds, plus the softmath lane recomputed with them. On an
+  LLPC device, this answers whether the fix holds.
+- **Duplicate devices.** Flagged by comparing device and driver UUIDs. The
+  UUIDs are not written.
+
+On this machine the verdicts are unchanged.
+
+- **NVIDIA.** Every variant with NoContraction keeps the probe identical.
+- **AMD (proprietary compiler).** Every variant gives 0 parts differing.
+- **lavapipe.** Everything is identical, the controls included.
+
+Four findings:
+
+1. **slangc `-emit-spirv-via-glsl` drops NoContraction.** Its SPIR-V has 0
+   decorations, against 661 in the direct build. Both GPUs fuse it like
+   `-fp-mode default` (contraction 22/64, fbm 40/64). Never ship through it.
+2. **NoContraction and `FPFastMathDefault` exclude each other.**
+   spirv-val rejects the combination. A first, invalid patch with both was
+   fused by NVIDIA. The valid float_controls2 form, `FPFastMathMode None` on
+   each operation, is identical to NoContraction on all three devices. It
+   adds no protection that these drivers need.
+3. **A compare-and-select is a barrier for AMD's proprietary compiler, not
+   for NVIDIA.** The barrier is `t = asuint(t) == 0x7FC00001u ? 0.0f : t`,
+   which leaves the IEEE result unchanged. In the contraction-allowed
+   control it was placed after every product.
+   - AMD fused 27 softSin values without it and none with it, in softSin
+     and in softExp2.
+   - `min(t, +inf)` did not hold: 4 softExp2 values still differ.
+   - NVIDIA fuses through the select: 50 softSin values differ.
+   - Whether the barrier holds on LLPC is what v2 measures (`fix 3`).
+4. **NVIDIA 610.74: wrong values in a kernel with real calls.** This is
+   the diagnostic kernel built with `-DBX_AUDIT`, where the two hardware
+   estimates stay real function calls. In it, the copied gradNoise3
+   intermediates are wrong: 1698 parts, deterministic, and not rounding
+   differences.
+   - The same SPIR-V is right on AMD and lavapipe and passes spirv-val.
+   - The same source is right on NVIDIA when inlined or built at `-O0`.
+   - The library's own results in that kernel are right, and the shipped
+     probe passes.
+   - Not narrowed down yet (open question).
+
+## Open questions after round 7
+
+- **AMD, LLPC.** Which part fails on the 880M and the RX 9070 XT, and does
+  `fix 3` pass there? If it does, the barrier goes into bx_softmath: every
+  product of the softSin/softCos/softExp2 polynomials, plus the other
+  polynomial functions, after measuring the cost. If it does not, these
+  drivers are rejected (CPU path) and the case goes to AMD.
+- **Intel UHD (Tiger Lake).** Which octave and which intermediate differ, and
+  is the GPU listed twice because one driver is registered twice?
+- **NVIDIA, real calls.** Narrow down the wrong values in the kernel with
+  real calls to a minimal shader. Until then, production builds inline the
+  estimates, as they already do.
+
 # Report, round 6 (2026-11-30): GPU ↔ CPU communication
 
 **Answer.** Moving data is cheap. Waiting for the GPU costs more than the bytes do.

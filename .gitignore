@@ -11,3 +11,5 @@ tools/SelfTestCpp/reference.cpp
 tools/SelfTestCpp/spirv_blobs.h
 tools/SelfTestCpp/obj/
 tools/SelfTestCpp/bitexact-selftest-cpp*
+tools/SelfTestCpp/hypotheses
+tools/SelfTestCpp/hypotheses.exe
