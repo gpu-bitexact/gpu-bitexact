@@ -695,7 +695,7 @@ public sealed unsafe partial class GpuDevice : IDisposable
     /// (<see cref="Disassembly"/>) of a module that does not follow this
     /// runner's fixed layout. <paramref name="bindings"/> lists (set, binding,
     /// VkDescriptorType, count); the push-constant range is the device's
-    /// maxPushConstantsSize. The pipeline cannot be dispatched with this class.
+    /// maxPushConstantsSize. <see cref="DispatchInspection"/> runs it.
     /// </summary>
     public ulong InspectionPipeline(ulong module, string entry, IReadOnlyList<(uint Set, uint Binding, uint Type, uint Count)> bindings)
     {
@@ -740,9 +740,92 @@ public sealed unsafe partial class GpuDevice : IDisposable
             ulong pipe;
             Check(vkCreateComputePipelines(_device, 0, 1, &cpci, 0, &pipe), $"vkCreateComputePipelines({entry})");
             _inspectPipes.Add(pipe);
+            _inspectLayout[pipe] = (pl, layouts, bindings.ToArray());
             return pipe;
         }
         finally { Marshal.FreeHGlobal(name); }
+    }
+
+    readonly Dictionary<ulong, (ulong Layout, ulong[] SetLayouts, (uint Set, uint Binding, uint Type, uint Count)[] Bindings)> _inspectLayout = new();
+
+    /// <summary>
+    /// One dispatch of a pipeline made by <see cref="InspectionPipeline"/> whose
+    /// bindings are all single storage buffers: <paramref name="buffers"/> maps
+    /// (set, binding) to a buffer, <paramref name="push"/> is copied to the
+    /// push constants from offset 0. Waits at most <paramref name="timeoutMs"/>
+    /// for the fence. Returns the GPU time in microseconds (NaN without
+    /// timestamps) or throws with the VkResult (a lost device is
+    /// VK_ERROR_DEVICE_LOST, -4; a timeout is VK_TIMEOUT, 2).
+    /// </summary>
+    public double DispatchInspection(ulong pipeline, IReadOnlyDictionary<(uint Set, uint Binding), GpuBuffer> buffers, ReadOnlySpan<byte> push, uint groupsX, uint groupsY = 1, uint groupsZ = 1, uint timeoutMs = 20000)
+    {
+        var (layout, setLayouts, bindings) = _inspectLayout[pipeline];
+        if (bindings.Any(b => b.Type != DESCRIPTOR_TYPE_STORAGE_BUFFER || b.Count > 1))
+            throw new NotSupportedException("only single storage-buffer bindings");
+        var ps = new VkDescriptorPoolSize { type = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = (uint)Math.Max(bindings.Length, 1) };
+        var dpci = new VkDescriptorPoolCreateInfo { sType = ST_DESCRIPTOR_POOL_CREATE_INFO, maxSets = (uint)setLayouts.Length, poolSizeCount = 1, pPoolSizes = (nint)(&ps) };
+        ulong pool, fence = 0;
+        Check(vkCreateDescriptorPool(_device, &dpci, 0, &pool), "vkCreateDescriptorPool");
+        try
+        {
+            var sets = new ulong[setLayouts.Length];
+            for (int s = 0; s < setLayouts.Length; s++)
+            {
+                ulong l = setLayouts[s], set;
+                var ai = new VkDescriptorSetAllocateInfo { sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = pool, descriptorSetCount = 1, pSetLayouts = (nint)(&l) };
+                Check(vkAllocateDescriptorSets(_device, &ai, &set), "vkAllocateDescriptorSets");
+                sets[s] = set;
+            }
+            var infos = new VkDescriptorBufferInfo[Math.Max(bindings.Length, 1)];
+            var writes = new VkWriteDescriptorSet[Math.Max(bindings.Length, 1)];
+            fixed (VkDescriptorBufferInfo* pi = infos)
+            fixed (VkWriteDescriptorSet* pw = writes)
+            {
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    var b = bindings[i];
+                    var buf = buffers.TryGetValue((b.Set, b.Binding), out var x) ? x : _dummy;
+                    pi[i] = new VkDescriptorBufferInfo { buffer = buf.Handle, offset = 0, range = buf.Size };
+                    pw[i] = new VkWriteDescriptorSet { sType = ST_WRITE_DESCRIPTOR_SET, dstSet = sets[b.Set], dstBinding = b.Binding, descriptorCount = 1, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, pBufferInfo = (nint)(pi + i) };
+                }
+                vkUpdateDescriptorSets(_device, (uint)bindings.Length, pw, 0, 0);
+            }
+            bool ts = HasTimestamps;
+            Check(vkResetCommandBuffer(_cmd, 0), "vkResetCommandBuffer");
+            var begin = new VkCommandBufferBeginInfo { sType = ST_COMMAND_BUFFER_BEGIN_INFO, flags = CMD_BUFFER_USAGE_ONE_TIME_SUBMIT };
+            Check(vkBeginCommandBuffer(_cmd, &begin), "vkBeginCommandBuffer");
+            if (ts) vkCmdResetQueryPool(_cmd, _queryPool, 0, 2);
+            vkCmdBindPipeline(_cmd, PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            fixed (ulong* ps2 = sets)
+                if (sets.Length > 0) vkCmdBindDescriptorSets(_cmd, PIPELINE_BIND_POINT_COMPUTE, layout, 0, (uint)sets.Length, ps2, 0, null);
+            if (push.Length > 0)
+                fixed (byte* pp = push) vkCmdPushConstants(_cmd, layout, SHADER_STAGE_COMPUTE, 0, (uint)push.Length, pp);
+            if (ts) vkCmdWriteTimestamp(_cmd, STAGE_TOP_OF_PIPE, _queryPool, 0);
+            vkCmdDispatch(_cmd, groupsX, groupsY, groupsZ);
+            if (ts) vkCmdWriteTimestamp(_cmd, STAGE_BOTTOM_OF_PIPE, _queryPool, 1);
+            var toHost = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE, dstAccessMask = ACCESS_HOST_READ };
+            vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_HOST, 0, 1, &toHost, 0, 0, 0, 0);
+            Check(vkEndCommandBuffer(_cmd), "vkEndCommandBuffer");
+            var fci = new VkFenceCreateInfo { sType = ST_FENCE_CREATE_INFO };
+            Check(vkCreateFence(_device, &fci, 0, &fence), "vkCreateFence");
+            nint cmd = _cmd;
+            var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
+            Check(vkQueueSubmit(_queue, 1, &submit, fence), "vkQueueSubmit");
+            Submits++;
+            int r = vkWaitForFences(_device, 1, &fence, 1, timeoutMs * 1_000_000UL);
+            if (r != 0) throw new InvalidOperationException($"vkWaitForFences returned {r}");
+            if (!ts) return double.NaN;
+            var stamps = new ulong[2];
+            fixed (ulong* sp = stamps)
+                Check(vkGetQueryPoolResults(_device, _queryPool, 0, 2, 16, sp, 8, QUERY_RESULT_64 | QUERY_RESULT_WAIT), "vkGetQueryPoolResults");
+            ulong mask = _timestampBits >= 64 ? ulong.MaxValue : (1UL << (int)_timestampBits) - 1;
+            return ((stamps[1] - stamps[0]) & mask) * Info.TimestampPeriodNs / 1000.0;
+        }
+        finally
+        {
+            if (fence != 0) vkDestroyFence(_device, fence, 0);
+            vkDestroyDescriptorPool(_device, pool, 0);
+        }
     }
 
     public ulong Pipeline(ulong module, string entry)

@@ -18,6 +18,13 @@ commit.
   - AMD on Windows: no known switch.
 - `isa --spv` builds pipelines on every device (ISA only where
   VK_AMD_shader_info exists).
+- `isa --spv` on devices without VK_AMD_shader_info reports the driver's
+  statistics through VK_KHR_pipeline_executable_properties (NVIDIA:
+  registers, binary size, stack, local and shared memory).
+- `GpuDevice.DispatchInspection` and the `spvrun` command: one dispatch of
+  any SPIR-V compute module with its own storage-buffer bindings and push
+  constants, with a fence timeout, for repro packages that do not follow the
+  harness layout. `--expect-device` refuses any other device.
 
 ## 0.9.0 (2026-11-30)
 

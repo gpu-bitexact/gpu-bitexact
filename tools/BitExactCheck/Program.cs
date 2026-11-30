@@ -146,6 +146,17 @@ switch (cmd)
             }
             break;
         }
+    case "spvrun":
+        {
+            // --spv f --entry main --push f --bind 0=f,1=size:N --groups 1 --expect b:off:f --dump b:f --timeout-ms 20000; needs --device
+            if (onlyDevice is null) { Console.Error.WriteLine("spvrun needs --device <index>"); return 2; }
+            Out("| module | device | pipeline build | result | GPU time | wall |");
+            Out("|---|---|---|---|---|---|");
+            using var ctx = new VkContext(apis[^1], validation);
+            using var dev = ctx.Open(onlyDevice.Value, new DeviceOptions(Int64Atomics: true));
+            Out(SpvRun.Run(dev, opts, Console.WriteLine));
+            break;
+        }
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;

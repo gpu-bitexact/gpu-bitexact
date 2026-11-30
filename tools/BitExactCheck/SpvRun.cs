@@ -1,0 +1,75 @@
+using System.Diagnostics;
+using BitExact.Vulkan;
+
+namespace BitExactCheck;
+
+/// <summary>
+/// One dispatch of any SPIR-V compute module with its own bindings (set 0
+/// storage buffers) and push constants, for repro packages that do not follow
+/// this runner's fixed layout.
+/// </summary>
+/// <remarks>
+/// Options: <c>--spv file</c>, <c>--entry main</c>, <c>--push file</c>,
+/// <c>--bind 0=file,1=file,2=size:580</c> (a binding without a file is zero-filled),
+/// <c>--groups x[,y,z]</c>, <c>--expect binding:offset:file</c> (word compare),
+/// <c>--dump binding:file</c> (write the buffer after the dispatch, repeatable with ';'),
+/// <c>--timeout-ms</c>, <c>--expect-device name-substring</c>.
+/// </remarks>
+public static class SpvRun
+{
+    public static string Run(GpuDevice dev, Dictionary<string, string> opts, Action<string> log)
+    {
+        // --expect-device: refuse to build or dispatch on any other device (guards against a
+        // wrong --device index when a module is known to hang somewhere).
+        if (opts.TryGetValue("expect-device", out var wantDev) && !dev.Info.Name.Contains(wantDev, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"device {dev.Info.Name} does not match --expect-device {wantDev}");
+        var bytes = File.ReadAllBytes(opts["spv"]);
+        string entry = opts.GetValueOrDefault("entry", "main");
+        var bindings = IsaScan.Bindings(bytes);
+        var buffers = new Dictionary<(uint, uint), GpuBuffer>();
+        var sw = Stopwatch.StartNew();
+        ulong module = dev.LoadModule(bytes);
+        ulong pipe = dev.InspectionPipeline(module, entry, bindings);
+        double buildS = sw.Elapsed.TotalSeconds;
+        log($"  pipeline built in {buildS:F1} s");
+        try
+        {
+            foreach (var spec in opts.GetValueOrDefault("bind", "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var kv = spec.Split('=', 2);
+                uint b = uint.Parse(kv[0]);
+                byte[] init = kv[1].StartsWith("size:") ? new byte[int.Parse(kv[1][5..])] : File.ReadAllBytes(kv[1]);
+                var buf = dev.CreateBuffer((ulong)Math.Max(init.Length, 4), MemoryKind.Readback);
+                buf.AsSpan<byte>().Clear();
+                init.CopyTo(buf.AsSpan<byte>());
+                buffers[(0, b)] = buf;
+            }
+            byte[] push = opts.TryGetValue("push", out var pf) ? File.ReadAllBytes(pf) : [];
+            var g = opts.GetValueOrDefault("groups", "1").Split(',').Select(uint.Parse).ToArray();
+            uint timeout = uint.Parse(opts.GetValueOrDefault("timeout-ms", "20000"));
+            sw.Restart();
+            string status;
+            double us = double.NaN;
+            try { us = dev.DispatchInspection(pipe, buffers, push, g[0], g.Length > 1 ? g[1] : 1, g.Length > 2 ? g[2] : 1, timeout); status = "ok"; }
+            catch (Exception ex) { status = ex.Message; }
+            double wallMs = sw.Elapsed.TotalMilliseconds;
+            log($"  dispatch: {status}, GPU {us:F1} µs, wall {wallMs:F1} ms");
+            string verdict = "";
+            if (status == "ok" && opts.TryGetValue("expect", out var ex2))
+            {
+                var p = ex2.Split(':', 3);
+                var want = File.ReadAllBytes(p[2]);
+                var got = buffers[(0, uint.Parse(p[0]))].AsSpan<byte>().Slice(int.Parse(p[1]), want.Length).ToArray();
+                verdict = got.AsSpan().SequenceEqual(want) ? ", bit-identical" : $", DIFFERENT (first word got 0x{BitConverter.ToUInt32(got, 0):X8}, want 0x{BitConverter.ToUInt32(want, 0):X8})";
+            }
+            if (status == "ok" && opts.TryGetValue("dump", out var dumps))
+                foreach (var d in dumps.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var p = d.Split(':', 2);
+                    File.WriteAllBytes(p[1], buffers[(0, uint.Parse(p[0]))].AsSpan<byte>().ToArray());
+                }
+            return $"| {Path.GetFileName(opts["spv"])} | {dev.Info.Name} | {buildS:F1} s | {status}{verdict} | {us:F1} µs | {wallMs:F1} ms |";
+        }
+        finally { foreach (var b in buffers.Values) b.Dispose(); }
+    }
+}
