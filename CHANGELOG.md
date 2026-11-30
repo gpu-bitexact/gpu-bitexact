@@ -5,6 +5,20 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
+## Unreleased
+
+- Test tools turn the drivers' on-disk shader caches off by default:
+  `DriverShaderCache` (C#), the harness and the C# self-test take
+  `--driver-cache off|keep|<dir>`, and the C++ self-test takes
+  `--keep-driver-cache`.
+  - NVIDIA on Windows: Vulkan pipelines go to `%LOCALAPPDATA%\NVIDIA\GLCache`.
+    `__GL_SHADER_DISK_CACHE_PATH` moves them, and a path that does not exist
+    disables the cache. `__GL_SHADER_DISK_CACHE=0` has no effect there.
+  - Mesa: `MESA_SHADER_CACHE_DISABLE`.
+  - AMD on Windows: no known switch.
+- `isa --spv` builds pipelines on every device (ISA only where
+  VK_AMD_shader_info exists).
+
 ## 0.9.0 (2026-11-30)
 
 The Slang code is unchanged from 0.8.0. The version marks a change in the
