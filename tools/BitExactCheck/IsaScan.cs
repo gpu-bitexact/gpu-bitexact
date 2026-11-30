@@ -31,6 +31,65 @@ public static class IsaScan
         return names.ToArray();
     }
 
+    /// <summary>
+    /// The descriptor bindings a module declares (set, binding, VkDescriptorType,
+    /// count), from its OpVariable / OpDecorate / OpType* instructions, for any
+    /// module (not only this runner's fixed layout).
+    /// </summary>
+    public static List<(uint Set, uint Binding, uint Type, uint Count)> Bindings(byte[] spv)
+    {
+        var w = new uint[spv.Length / 4];
+        Buffer.BlockCopy(spv, 0, w, 0, spv.Length);
+        var set = new Dictionary<uint, uint>(); var bind = new Dictionary<uint, uint>();
+        var bufferBlock = new HashSet<uint>();
+        var ptr = new Dictionary<uint, (uint Sc, uint Pointee)>();
+        var image = new Dictionary<uint, (uint Dim, uint Sampled)>();
+        var arr = new Dictionary<uint, (uint Elem, uint LenId)>();
+        var rtarr = new Dictionary<uint, uint>();
+        var sampler = new HashSet<uint>(); var sampled = new HashSet<uint>(); var accel = new HashSet<uint>();
+        var consts = new Dictionary<uint, uint>();
+        var vars = new List<(uint Id, uint Type, uint Sc)>();
+        for (int i = 5; i < w.Length;)
+        {
+            uint op = w[i] & 0xFFFF, n = w[i] >> 16;
+            if (n == 0) break;
+            switch (op)
+            {
+                case 71 when n >= 4 && w[i + 2] == 34: set[w[i + 1]] = w[i + 3]; break;      // DescriptorSet
+                case 71 when n >= 4 && w[i + 2] == 33: bind[w[i + 1]] = w[i + 3]; break;     // Binding
+                case 71 when n >= 3 && w[i + 2] == 3: bufferBlock.Add(w[i + 1]); break;      // BufferBlock
+                case 32: ptr[w[i + 1]] = (w[i + 2], w[i + 3]); break;                        // OpTypePointer
+                case 25: image[w[i + 1]] = (w[i + 3], w[i + 7]); break;                      // OpTypeImage
+                case 26: sampler.Add(w[i + 1]); break;
+                case 27: sampled.Add(w[i + 1]); break;
+                case 28: arr[w[i + 1]] = (w[i + 2], w[i + 3]); break;                        // OpTypeArray
+                case 29: rtarr[w[i + 1]] = w[i + 2]; break;                                  // OpTypeRuntimeArray
+                case 5341: accel.Add(w[i + 1]); break;
+                case 43 when n >= 4: consts[w[i + 2]] = w[i + 3]; break;                     // OpConstant
+                case 59: vars.Add((w[i + 2], w[i + 1], w[i + 3])); break;                    // OpVariable
+            }
+            i += (int)n;
+        }
+        var list = new List<(uint, uint, uint, uint)>();
+        foreach (var (id, type, sc) in vars)
+        {
+            if (!bind.TryGetValue(id, out uint b)) continue;
+            uint s = set.GetValueOrDefault(id);
+            uint t = ptr.TryGetValue(type, out var p) ? p.Pointee : type, count = 1;
+            if (arr.TryGetValue(t, out var a)) { count = consts.GetValueOrDefault(a.LenId, 1u); t = a.Elem; }
+            else if (rtarr.TryGetValue(t, out var e)) t = e;
+            uint dt = sc switch
+            {
+                12 => 7u,                                                                   // StorageBuffer
+                2 => bufferBlock.Contains(t) ? 7u : 6u,                                     // Uniform: BufferBlock or UBO
+                _ => image.TryGetValue(t, out var im) ? (im.Dim == 5 ? (im.Sampled == 2 ? 5u : 4u) : (im.Sampled == 2 ? 3u : 2u))
+                   : sampler.Contains(t) ? 0u : sampled.Contains(t) ? 1u : accel.Contains(t) ? 1000150000u : 7u,
+            };
+            list.Add((s, b, dt, count));
+        }
+        return list;
+    }
+
     static readonly Regex Fused = new(@"\bv_(mad|mac|fma|fmac|fmamk|fmaak|madmk|madak|pk_fma|dot2)[a-z0-9_]*f32[a-z0-9_]*", RegexOptions.Compiled);
     static readonly Regex Legacy = new(@"\bv_(mad|mac)_legacy[a-z0-9_]*", RegexOptions.Compiled);
 
@@ -49,7 +108,7 @@ public static class IsaScan
             ulong module = dev.LoadModule(bytes);
             foreach (var e in EntryPoints(bytes))
             {
-                string? isa = dev.Disassembly(dev.Pipeline(module, e));
+                string? isa = dev.Disassembly(dev.InspectionPipeline(module, e, Bindings(bytes)));
                 if (isa is null) { sb.AppendLine($"| {Path.GetFileName(f)} | {e} | no ISA | |"); continue; }
                 if (dumpDir is not null)
                 {

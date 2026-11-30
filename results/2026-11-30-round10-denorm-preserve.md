@@ -107,3 +107,38 @@ dynamic, literal and push-constant multipliers.
   the repository ([ISA scan](2026-11-30-round10-isa-amd.md)).
 - **Not reproduced yet.** The kernel shape that makes the driver merge the
   operations is still unknown.
+
+## The application kernel's ISA, and the shapes it suggested
+
+The application's two builds (RTE only, and RTE + DenormPreserve) were
+disassembled with `bitexact-check isa --spv`, which now builds the pipeline
+layout from the module's own bindings.
+
+**What the ISA shows.** Neither build has any multiply-add instruction.
+The RTE-only build differs from the other in three ways:
+- `x * 0.5 + 0.5` becomes `(x + 1.0)` with the output modifier `div:2`;
+- `|x| + 0` canonicalisations;
+- values appended to local arrays at a variable index become a waterfall
+  loop of `v_movreld` / `v_movrels` / `v_readfirstlane`.
+
+It also has 26 fewer multiplies by 2^-24 and 49 fewer register-by-register
+multiplies.
+
+**The shapes rebuilt here.** `shaders/shapes.slang`, command `shapes`,
+[raw](2026-11-30-round10-shapes.md):
+
+| kernel | AMD ISA, RTE only | result, RTE only / + DenormPreserve / no float controls |
+|---|---|---|
+| `s_remap`: `x*0.5+0.5` (twice), `x*2-1`, `(x+1)*0.25` over all bit patterns below 2^30 and their negatives | `div:2` ×2, gone with DenormPreserve | = on all 2.1·10^9 inputs with normal operands and results, in every variant |
+| `s_cells`: 5×5 cell search, candidates appended at `count` | waterfall: `v_movreld` ×48, `v_movrels` ×4, in every variant | = (scattered and close points, two cell sizes) |
+| `s_cells_heavy`: five arrays of 28, reads at a variable index in loops that are kept, 32 extra live values | `v_movreld` ×120, `v_movrels` ×10, as in the application kernel | = |
+
+**What this means.**
+- The output-modifier rewrite is exact for normal values. A power-of-two
+  scaling commutes with rounding.
+- The waterfall moves data correctly here, even at the application
+  kernel's size.
+- Neither shape reproduces the mismatch on its own. The cause is still
+  inside the application kernel.
+- The rule (DenormPreserve where the device reports it) rests on the
+  application kernel's measurement, not on a reproduction.

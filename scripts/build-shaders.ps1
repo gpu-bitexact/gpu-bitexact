@@ -42,7 +42,7 @@ $variants = [ordered]@{
 
 & $Slangc -v
 . (Join-Path $PSScriptRoot 'Add-SpirvRte.ps1')
-foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins', 'transfer', 'madtie')) {
+foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins', 'transfer', 'madtie', 'shapes')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
         $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'slang'), '-I', (Join-Path $root 'shaders/lib'),
@@ -63,10 +63,12 @@ foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basin
 
 # madtie (multiply-add ties in large kernels): also precise without any float
 # controls, as a control for tools/BitExactCheck `madtie`.
-$spv = Join-Path $out 'madtie.precise-nofc.spv'
-& $Slangc (Join-Path $root 'shaders/madtie.slang') -I (Join-Path $root 'slang') -target spirv -fvk-use-entrypoint-name -fp-mode precise -o $spv
-if ($LASTEXITCODE -ne 0) { throw 'slangc failed for madtie / precise-nofc' }
-Write-Host "built $spv"
+foreach ($m in 'madtie', 'shapes') {
+    $spv = Join-Path $out "$m.precise-nofc.spv"
+    & $Slangc (Join-Path $root "shaders/$m.slang") -I (Join-Path $root 'slang') -target spirv -fvk-use-entrypoint-name -fp-mode precise -o $spv
+    if ($LASTEXITCODE -ne 0) { throw "slangc failed for $m / precise-nofc" }
+    Write-Host "built $spv"
+}
 
 # Audit fixtures: shaders that must fail tools/BitExactCheck `audit` (precise),
 # and one control that passes with precise and fails without it.

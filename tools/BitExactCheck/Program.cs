@@ -102,6 +102,25 @@ switch (cmd)
     case "basinlib": BasinLibCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
     case "madtie": MadTieCmd(); break;
+    case "shapes":
+        {
+            // --all (s_remap over all 2^32 inputs)  --threads 65536  --disasm <dir>
+            Out("## Kernel shapes that change AMD's code generation (shaders/shapes.slang)");
+            Out();
+            foreach (uint api in apis)
+            {
+                using var ctx = new VkContext(api, validation);
+                foreach (int i in DeviceIndices(ctx))
+                {
+                    using var dev = ctx.Open(i, new DeviceOptions(ShaderInfo: true));
+                    Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+                    Out();
+                    Out(Shapes.Report(dev, Console.WriteLine, opts.ContainsKey("all"), uint.Parse(opts.GetValueOrDefault("threads", "65536")),
+                        opts.TryGetValue("disasm", out var dd) ? Path.Combine(dd, new string(dev.Info.Name.Where(char.IsLetterOrDigit).ToArray())) : null));
+                }
+            }
+            break;
+        }
     case "isa":
         {
             // --modules kernels,terrain  --variants precise,precise-dp  --disasm <dir>

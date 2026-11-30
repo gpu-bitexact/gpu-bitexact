@@ -560,6 +560,59 @@ public sealed unsafe partial class GpuDevice : IDisposable
         return System.Text.Encoding.ASCII.GetString(buf, 0, (int)size).TrimEnd('\0');
     }
 
+    readonly List<ulong> _inspectPipes = new(), _inspectPipeLayouts = new(), _inspectSetLayouts = new();
+
+    /// <summary>
+    /// A compute pipeline with its own layout, for looking at the driver's code
+    /// (<see cref="Disassembly"/>) of a module that does not follow this
+    /// runner's fixed layout. <paramref name="bindings"/> lists (set, binding,
+    /// VkDescriptorType, count); the push-constant range is the device's
+    /// maxPushConstantsSize. The pipeline cannot be dispatched with this class.
+    /// </summary>
+    public ulong InspectionPipeline(ulong module, string entry, IReadOnlyList<(uint Set, uint Binding, uint Type, uint Count)> bindings)
+    {
+        byte* props = stackalloc byte[1024];
+        vkGetPhysicalDeviceProperties(_pd, props);
+        uint maxPush = *(uint*)(props + 328);          // VkPhysicalDeviceLimits.maxPushConstantsSize
+        uint sets = bindings.Count == 0 ? 0 : bindings.Max(b => b.Set) + 1;
+        var layouts = new ulong[Math.Max(sets, 1)];
+        for (uint s = 0; s < sets; s++)
+        {
+            var mine = bindings.Where(b => b.Set == s).ToArray();
+            var lb = stackalloc VkDescriptorSetLayoutBinding[Math.Max(mine.Length, 1)];
+            for (int i = 0; i < mine.Length; i++)
+                lb[i] = new VkDescriptorSetLayoutBinding { binding = mine[i].Binding, descriptorType = mine[i].Type, descriptorCount = Math.Max(mine[i].Count, 1), stageFlags = SHADER_STAGE_COMPUTE };
+            var ci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = (uint)mine.Length, pBindings = (nint)lb };
+            ulong l;
+            Check(vkCreateDescriptorSetLayout(_device, &ci, 0, &l), "vkCreateDescriptorSetLayout");
+            layouts[s] = l;
+            _inspectSetLayouts.Add(l);
+        }
+        var pcr = new VkPushConstantRange { stageFlags = SHADER_STAGE_COMPUTE, offset = 0, size = maxPush };
+        ulong pl;
+        fixed (ulong* pls = layouts)
+        {
+            var plci = new VkPipelineLayoutCreateInfo { sType = ST_PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = sets, pSetLayouts = (nint)pls, pushConstantRangeCount = 1, pPushConstantRanges = (nint)(&pcr) };
+            Check(vkCreatePipelineLayout(_device, &plci, 0, &pl), "vkCreatePipelineLayout");
+        }
+        _inspectPipeLayouts.Add(pl);
+        nint name = Marshal.StringToHGlobalAnsi(entry);
+        try
+        {
+            var cpci = new VkComputePipelineCreateInfo
+            {
+                sType = ST_COMPUTE_PIPELINE_CREATE_INFO,
+                stage = new VkPipelineShaderStageCreateInfo { sType = ST_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = SHADER_STAGE_COMPUTE, module = module, pName = name },
+                layout = pl, basePipelineIndex = -1,
+            };
+            ulong pipe;
+            Check(vkCreateComputePipelines(_device, 0, 1, &cpci, 0, &pipe), $"vkCreateComputePipelines({entry})");
+            _inspectPipes.Add(pipe);
+            return pipe;
+        }
+        finally { Marshal.FreeHGlobal(name); }
+    }
+
     public ulong Pipeline(ulong module, string entry)
     {
         if (_pipelines.TryGetValue((module, entry), out var p)) return p;
@@ -728,6 +781,9 @@ public sealed unsafe partial class GpuDevice : IDisposable
         foreach (var l in _openLanes.ToArray()) l.Dispose();
         _dummy.Dispose();
         foreach (var p in _pipelines.Values) vkDestroyPipeline(_device, p, 0);
+        foreach (var p in _inspectPipes) vkDestroyPipeline(_device, p, 0);
+        foreach (var p in _inspectPipeLayouts) vkDestroyPipelineLayout(_device, p, 0);
+        foreach (var p in _inspectSetLayouts) vkDestroyDescriptorSetLayout(_device, p, 0);
         foreach (var m in _modules) vkDestroyShaderModule(_device, m, 0);
         vkDestroyQueryPool(_device, _queryPool, 0);
         vkDestroyDescriptorPool(_device, _descPool, 0);
