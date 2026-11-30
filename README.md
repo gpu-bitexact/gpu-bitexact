@@ -70,4 +70,18 @@ mobile, Linux drivers, older NVIDIA/AMD generations). Run `all` and
 
 ## License
 
-To be decided; MIT is recommended.
+[MIT](LICENSE).
+
+## Acknowledgements
+
+The code is original, but some numbers and methods come from earlier work:
+- `softSin`/`softCos` use the pi/2 reduction constants and minimax polynomial
+  coefficients of the Cephes Math Library (`sinf.c`, Stephen L. Moshier).
+- `softSqrtBits` follows the bit-by-bit square-root scheme of fdlibm
+  `e_sqrtf.c` (Sun Microsystems).
+- The PCG hashes are from Jarzynski & Olano, *Hash Functions for GPU
+  Rendering*, JCGT 9(3), 2020; the quintic fade and gradient set from
+  K. Perlin, *Improving Noise*, 2002.
+
+More sources, including the projects whose findings RULES.md builds on, are
+listed at the end of [RULES.md](RULES.md).
