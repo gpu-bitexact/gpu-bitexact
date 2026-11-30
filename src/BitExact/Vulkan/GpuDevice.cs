@@ -1,0 +1,427 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using static BitExact.Vulkan.Vk;
+
+namespace BitExact.Vulkan;
+
+/// <summary>Static facts about one physical device, read once at enumeration.</summary>
+public sealed record DeviceInfo(
+    int Index, string Name, uint VendorId, uint DeviceId, string DeviceType, uint ApiVersion,
+    uint DriverVersionRaw, uint DriverId, string DriverName, string DriverInfo, string Conformance,
+    float TimestampPeriodNs, uint SubgroupSize,
+    bool DenormPreserveF32, bool DenormFlushToZeroF32, bool RoundingRteF32, bool SignedZeroInfNanPreserveF32,
+    uint DenormBehaviorIndependence)
+{
+    public string Vendor => VendorId switch
+    {
+        0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", 0x13B5 => "ARM", 0x5143 => "Qualcomm",
+        0x106B => "Apple", 0x10005 => "Mesa", _ => $"0x{VendorId:X4}",
+    };
+
+    /// <summary>Driver version decoded with the vendor's convention.</summary>
+    public string DriverVersion => VendorId == 0x10DE
+        ? $"{DriverVersionRaw >> 22}.{(DriverVersionRaw >> 14) & 0xFF}.{(DriverVersionRaw >> 6) & 0xFF}.{DriverVersionRaw & 0x3F}"
+        : VersionString(DriverVersionRaw);
+
+    public string Short => $"{Name} ({Vendor}, driver {DriverInfo})";
+}
+
+/// <summary>
+/// One Vulkan instance created with a chosen apiVersion. The apiVersion passed
+/// in VkApplicationInfo is part of what the experiment varies, because drivers
+/// may change default behaviour depending on it.
+/// </summary>
+public sealed unsafe class VkContext : IDisposable
+{
+    static VkContext()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(Vk).Assembly, (name, asm, path) =>
+        {
+            if (name != "vulkan-1") return 0;
+            string lib = OperatingSystem.IsWindows() ? "vulkan-1.dll"
+                : OperatingSystem.IsMacOS() ? "libvulkan.1.dylib" : "libvulkan.so.1";
+            return NativeLibrary.Load(lib, asm, path);
+        });
+    }
+
+    public nint Instance { get; private set; }
+    public uint RequestedApiVersion { get; }
+    public IReadOnlyList<DeviceInfo> Devices { get; }
+    readonly nint[] _physical;
+
+    public VkContext(uint apiVersion, bool validation = false)
+    {
+        RequestedApiVersion = apiVersion;
+        nint appName = Marshal.StringToHGlobalAnsi("gpu-bitexact");
+        nint layerName = Marshal.StringToHGlobalAnsi("VK_LAYER_KHRONOS_validation");
+        try
+        {
+            var app = new VkApplicationInfo
+            {
+                sType = ST_APPLICATION_INFO, pApplicationName = appName, applicationVersion = 1,
+                pEngineName = appName, engineVersion = 1, apiVersion = apiVersion,
+            };
+            nint* layers = stackalloc nint[1];
+            layers[0] = layerName;
+            var ci = new VkInstanceCreateInfo
+            {
+                sType = ST_INSTANCE_CREATE_INFO, pApplicationInfo = (nint)(&app),
+                enabledLayerCount = validation ? 1u : 0u, ppEnabledLayerNames = (nint)layers,
+            };
+            nint inst;
+            Check(vkCreateInstance(&ci, 0, &inst), "vkCreateInstance");
+            Instance = inst;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(appName);
+            Marshal.FreeHGlobal(layerName);
+        }
+
+        uint n = 0;
+        Check(vkEnumeratePhysicalDevices(Instance, &n, null), "vkEnumeratePhysicalDevices");
+        _physical = new nint[n];
+        fixed (nint* p = _physical) Check(vkEnumeratePhysicalDevices(Instance, &n, p), "vkEnumeratePhysicalDevices");
+        var list = new List<DeviceInfo>();
+        for (int i = 0; i < n; i++) list.Add(Query(i, _physical[i]));
+        Devices = list;
+    }
+
+    static string Cstr(byte* p, int max)
+    {
+        int len = 0;
+        while (len < max && p[len] != 0) len++;
+        return Encoding.UTF8.GetString(p, len);
+    }
+
+    static DeviceInfo Query(int index, nint pd)
+    {
+        byte* props = stackalloc byte[1024];
+        new Span<byte>(props, 1024).Clear();
+        vkGetPhysicalDeviceProperties(pd, props);
+        uint api = *(uint*)(props + 0), drv = *(uint*)(props + 4), vendor = *(uint*)(props + 8), devId = *(uint*)(props + 12);
+        uint type = *(uint*)(props + 16);
+        string name = Cstr(props + 20, 256);
+        // VkPhysicalDeviceLimits starts at offset 296; timestampPeriod is at +424 inside it.
+        float tsPeriod = *(float*)(props + 296 + 424);
+
+        // Properties2 -> Vulkan11Properties -> Vulkan12Properties.
+        byte* p2 = stackalloc byte[1024];
+        byte* v11 = stackalloc byte[256];
+        byte* v12 = stackalloc byte[1024];
+        new Span<byte>(p2, 1024).Clear();
+        new Span<byte>(v11, 256).Clear();
+        new Span<byte>(v12, 1024).Clear();
+        *(uint*)p2 = ST_PHYSICAL_DEVICE_PROPERTIES_2; *(nint*)(p2 + 8) = (nint)v11;
+        *(uint*)v11 = ST_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES; *(nint*)(v11 + 8) = (nint)v12;
+        *(uint*)v12 = ST_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+        vkGetPhysicalDeviceProperties2(pd, p2);
+        uint subgroup = *(uint*)(v11 + 64);
+        uint driverId = *(uint*)(v12 + 16);
+        string driverName = Cstr(v12 + 20, 256);
+        string driverInfo = Cstr(v12 + 276, 256);
+        string conf = $"{v12[532]}.{v12[533]}.{v12[534]}.{v12[535]}";
+        uint denormIndep = *(uint*)(v12 + 536);
+        bool szinp32 = *(uint*)(v12 + 548) != 0;
+        bool dp32 = *(uint*)(v12 + 560) != 0;
+        bool ftz32 = *(uint*)(v12 + 572) != 0;
+        bool rte32 = *(uint*)(v12 + 584) != 0;
+        string typeName = type switch { 1 => "integrated", 2 => "discrete", 3 => "virtual", 4 => "cpu", _ => "other" };
+        return new DeviceInfo(index, name, vendor, devId, typeName, api, drv, driverId, driverName, driverInfo, conf,
+            tsPeriod, subgroup, dp32, ftz32, rte32, szinp32, denormIndep);
+    }
+
+    public GpuDevice Open(int index) => new(this, Devices[index], _physical[index]);
+
+    public void Dispose()
+    {
+        if (Instance != 0) vkDestroyInstance(Instance, 0);
+        Instance = 0;
+    }
+}
+
+public enum MemoryKind
+{
+    /// <summary>CPU writes, GPU reads.</summary>
+    Upload,
+    /// <summary>GPU writes, CPU reads (host-cached when available).</summary>
+    Readback,
+    /// <summary>GPU only (benchmark outputs).</summary>
+    DeviceOnly,
+}
+
+public sealed unsafe class GpuBuffer : IDisposable
+{
+    readonly nint _device;
+    public ulong Handle { get; }
+    public ulong Memory { get; }
+    public ulong Size { get; }
+    public void* Mapped { get; }
+
+    internal GpuBuffer(nint device, ulong handle, ulong memory, ulong size, void* mapped)
+    {
+        _device = device; Handle = handle; Memory = memory; Size = size; Mapped = mapped;
+    }
+
+    public Span<T> AsSpan<T>() where T : unmanaged =>
+        Mapped == null ? throw new InvalidOperationException("buffer is not host visible")
+                       : new Span<T>(Mapped, (int)(Size / (ulong)sizeof(T)));
+
+    public void Dispose()
+    {
+        if (Mapped != null) vkUnmapMemory(_device, Memory);
+        vkDestroyBuffer(_device, Handle, 0);
+        vkFreeMemory(_device, Memory, 0);
+    }
+}
+
+/// <summary>
+/// A logical device with one compute queue and a fixed pipeline layout:
+/// set 0 = { binding 0: input storage buffer, binding 1: output storage
+/// buffer }, 16 bytes of push constants. Every kernel in kernels.slang uses it.
+/// </summary>
+public sealed unsafe class GpuDevice : IDisposable
+{
+    public DeviceInfo Info { get; }
+    readonly nint _pd;
+    readonly nint _device;
+    readonly nint _queue;
+    readonly uint _family;
+    readonly ulong _cmdPool, _setLayout, _pipeLayout, _descPool, _descSet, _queryPool;
+    readonly nint _cmd;
+    readonly uint _timestampBits;
+    const uint MaxQueries = 512;
+    readonly Dictionary<(ulong, string), ulong> _pipelines = new();
+    readonly List<ulong> _modules = new();
+    readonly GpuBuffer _dummy;
+    readonly uint _memTypeCount;
+    readonly (uint Flags, uint Heap)[] _memTypes = new (uint, uint)[32];
+
+    internal GpuDevice(VkContext ctx, DeviceInfo info, nint pd)
+    {
+        Info = info;
+        _pd = pd;
+
+        uint nq = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, null);
+        var qf = new VkQueueFamilyProperties[nq];
+        fixed (VkQueueFamilyProperties* q = qf) vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, q);
+        _family = uint.MaxValue;
+        // Prefer a queue family with compute; the first such family is the universal one on most drivers.
+        for (uint i = 0; i < nq; i++)
+            if ((qf[i].queueFlags & QUEUE_COMPUTE_BIT) != 0) { _family = i; break; }
+        if (_family == uint.MaxValue) throw new InvalidOperationException("no compute queue");
+        _timestampBits = qf[_family].timestampValidBits;
+
+        byte* mp = stackalloc byte[528];
+        vkGetPhysicalDeviceMemoryProperties(pd, mp);
+        _memTypeCount = *(uint*)mp;
+        for (int i = 0; i < _memTypeCount; i++)
+            _memTypes[i] = (*(uint*)(mp + 4 + i * 8), *(uint*)(mp + 8 + i * 8));
+
+        float prio = 1.0f;
+        var qci = new VkDeviceQueueCreateInfo { sType = ST_DEVICE_QUEUE_CREATE_INFO, queueFamilyIndex = _family, queueCount = 1, pQueuePriorities = (nint)(&prio) };
+        var dci = new VkDeviceCreateInfo { sType = ST_DEVICE_CREATE_INFO, queueCreateInfoCount = 1, pQueueCreateInfos = (nint)(&qci) };
+        nint dev;
+        Check(vkCreateDevice(pd, &dci, 0, &dev), "vkCreateDevice");
+        _device = dev;
+        nint queue;
+        vkGetDeviceQueue(_device, _family, 0, &queue);
+        _queue = queue;
+
+        var cpci = new VkCommandPoolCreateInfo { sType = ST_COMMAND_POOL_CREATE_INFO, flags = CMD_POOL_RESET_COMMAND_BUFFER, queueFamilyIndex = _family };
+        ulong pool;
+        Check(vkCreateCommandPool(_device, &cpci, 0, &pool), "vkCreateCommandPool");
+        _cmdPool = pool;
+        var cbai = new VkCommandBufferAllocateInfo { sType = ST_COMMAND_BUFFER_ALLOCATE_INFO, commandPool = _cmdPool, commandBufferCount = 1 };
+        nint cmd;
+        Check(vkAllocateCommandBuffers(_device, &cbai, &cmd), "vkAllocateCommandBuffers");
+        _cmd = cmd;
+
+        var bindings = stackalloc VkDescriptorSetLayoutBinding[2];
+        for (uint b = 0; b < 2; b++)
+            bindings[b] = new VkDescriptorSetLayoutBinding { binding = b, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = 1, stageFlags = SHADER_STAGE_COMPUTE };
+        var dslci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = 2, pBindings = (nint)bindings };
+        ulong setLayout;
+        Check(vkCreateDescriptorSetLayout(_device, &dslci, 0, &setLayout), "vkCreateDescriptorSetLayout");
+        _setLayout = setLayout;
+
+        var pcr = new VkPushConstantRange { stageFlags = SHADER_STAGE_COMPUTE, offset = 0, size = 16 };
+        var plci = new VkPipelineLayoutCreateInfo { sType = ST_PIPELINE_LAYOUT_CREATE_INFO, setLayoutCount = 1, pSetLayouts = (nint)(&setLayout), pushConstantRangeCount = 1, pPushConstantRanges = (nint)(&pcr) };
+        ulong pipeLayout;
+        Check(vkCreatePipelineLayout(_device, &plci, 0, &pipeLayout), "vkCreatePipelineLayout");
+        _pipeLayout = pipeLayout;
+
+        var ps = new VkDescriptorPoolSize { type = DESCRIPTOR_TYPE_STORAGE_BUFFER, descriptorCount = 2 };
+        var dpci = new VkDescriptorPoolCreateInfo { sType = ST_DESCRIPTOR_POOL_CREATE_INFO, maxSets = 1, poolSizeCount = 1, pPoolSizes = (nint)(&ps) };
+        ulong descPool;
+        Check(vkCreateDescriptorPool(_device, &dpci, 0, &descPool), "vkCreateDescriptorPool");
+        _descPool = descPool;
+        var dsai = new VkDescriptorSetAllocateInfo { sType = ST_DESCRIPTOR_SET_ALLOCATE_INFO, descriptorPool = _descPool, descriptorSetCount = 1, pSetLayouts = (nint)(&setLayout) };
+        ulong set;
+        Check(vkAllocateDescriptorSets(_device, &dsai, &set), "vkAllocateDescriptorSets");
+        _descSet = set;
+
+        var qpci = new VkQueryPoolCreateInfo { sType = ST_QUERY_POOL_CREATE_INFO, queryType = QUERY_TYPE_TIMESTAMP, queryCount = MaxQueries };
+        ulong qp;
+        Check(vkCreateQueryPool(_device, &qpci, 0, &qp), "vkCreateQueryPool");
+        _queryPool = qp;
+
+        _dummy = CreateBuffer(256, MemoryKind.Upload);
+    }
+
+    public bool HasTimestamps => _timestampBits > 0 && Info.TimestampPeriodNs > 0;
+
+    int FindMemoryType(uint bits, uint required, uint preferred)
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            uint want = pass == 0 ? required | preferred : required;
+            for (int i = 0; i < _memTypeCount; i++)
+                if ((bits & (1u << i)) != 0 && (_memTypes[i].Flags & want) == want)
+                    return i;
+        }
+        return -1;
+    }
+
+    public GpuBuffer CreateBuffer(ulong size, MemoryKind kind)
+    {
+        var bci = new VkBufferCreateInfo { sType = ST_BUFFER_CREATE_INFO, size = size, usage = BUFFER_USAGE_STORAGE };
+        ulong buf;
+        Check(vkCreateBuffer(_device, &bci, 0, &buf), "vkCreateBuffer");
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(_device, buf, &req);
+        (uint required, uint preferred) = kind switch
+        {
+            MemoryKind.Upload => (MEM_HOST_VISIBLE | MEM_HOST_COHERENT, MEM_DEVICE_LOCAL),
+            MemoryKind.Readback => (MEM_HOST_VISIBLE | MEM_HOST_COHERENT, MEM_HOST_CACHED),
+            _ => (MEM_DEVICE_LOCAL, 0u),
+        };
+        int type = FindMemoryType(req.memoryTypeBits, required, preferred);
+        if (type < 0 && kind == MemoryKind.Upload)
+            type = FindMemoryType(req.memoryTypeBits, MEM_HOST_VISIBLE | MEM_HOST_COHERENT, 0);
+        if (type < 0) throw new InvalidOperationException($"no memory type for {kind}");
+        var mai = new VkMemoryAllocateInfo { sType = ST_MEMORY_ALLOCATE_INFO, allocationSize = req.size, memoryTypeIndex = (uint)type };
+        ulong mem;
+        int r = vkAllocateMemory(_device, &mai, 0, &mem);
+        if (r != 0 && kind == MemoryKind.Upload)
+        {
+            // Device-local host-visible heaps can be small (256 MiB BAR); fall back.
+            mai.memoryTypeIndex = (uint)FindMemoryType(req.memoryTypeBits, MEM_HOST_VISIBLE | MEM_HOST_COHERENT, 0);
+            r = vkAllocateMemory(_device, &mai, 0, &mem);
+        }
+        Check(r, "vkAllocateMemory");
+        Check(vkBindBufferMemory(_device, buf, mem, 0), "vkBindBufferMemory");
+        void* mapped = null;
+        if ((_memTypes[mai.memoryTypeIndex].Flags & MEM_HOST_VISIBLE) != 0)
+            Check(vkMapMemory(_device, mem, 0, size, 0, &mapped), "vkMapMemory");
+        return new GpuBuffer(_device, buf, mem, size, mapped);
+    }
+
+    public ulong LoadModule(byte[] spirv)
+    {
+        ulong module;
+        fixed (byte* code = spirv)
+        {
+            var smci = new VkShaderModuleCreateInfo { sType = ST_SHADER_MODULE_CREATE_INFO, codeSize = (nuint)spirv.Length, pCode = (nint)code };
+            Check(vkCreateShaderModule(_device, &smci, 0, &module), "vkCreateShaderModule");
+        }
+        _modules.Add(module);
+        return module;
+    }
+
+    public ulong Pipeline(ulong module, string entry)
+    {
+        if (_pipelines.TryGetValue((module, entry), out var p)) return p;
+        nint name = Marshal.StringToHGlobalAnsi(entry);
+        try
+        {
+            var cpci = new VkComputePipelineCreateInfo
+            {
+                sType = ST_COMPUTE_PIPELINE_CREATE_INFO,
+                stage = new VkPipelineShaderStageCreateInfo { sType = ST_PIPELINE_SHADER_STAGE_CREATE_INFO, stage = SHADER_STAGE_COMPUTE, module = module, pName = name },
+                layout = _pipeLayout, basePipelineIndex = -1,
+            };
+            ulong pipe;
+            Check(vkCreateComputePipelines(_device, 0, 1, &cpci, 0, &pipe), $"vkCreateComputePipelines({entry})");
+            _pipelines[(module, entry)] = pipe;
+            return pipe;
+        }
+        finally { Marshal.FreeHGlobal(name); }
+    }
+
+    void BindBuffers(GpuBuffer? input, GpuBuffer output)
+    {
+        var infos = stackalloc VkDescriptorBufferInfo[2];
+        var inb = input ?? _dummy;
+        infos[0] = new VkDescriptorBufferInfo { buffer = inb.Handle, offset = 0, range = inb.Size };
+        infos[1] = new VkDescriptorBufferInfo { buffer = output.Handle, offset = 0, range = output.Size };
+        var writes = stackalloc VkWriteDescriptorSet[2];
+        for (uint b = 0; b < 2; b++)
+            writes[b] = new VkWriteDescriptorSet { sType = ST_WRITE_DESCRIPTOR_SET, dstSet = _descSet, dstBinding = b, descriptorCount = 1, descriptorType = DESCRIPTOR_TYPE_STORAGE_BUFFER, pBufferInfo = (nint)(infos + b) };
+        vkUpdateDescriptorSets(_device, 2, writes, 0, 0);
+    }
+
+    /// <summary>
+    /// Records <paramref name="repeats"/> dispatches of the same kernel, each
+    /// bracketed by timestamps and separated by full compute barriers, submits,
+    /// waits, and returns the per-dispatch GPU times in microseconds (empty if
+    /// the queue has no timestamps).
+    /// </summary>
+    public double[] Dispatch(ulong pipeline, GpuBuffer? input, GpuBuffer output, Cpu.KernelParams pc, uint groups, int repeats = 1)
+    {
+        if (repeats * 2 > MaxQueries) throw new ArgumentOutOfRangeException(nameof(repeats));
+        BindBuffers(input, output);
+        bool ts = HasTimestamps;
+        Check(vkResetCommandBuffer(_cmd, 0), "vkResetCommandBuffer");
+        var begin = new VkCommandBufferBeginInfo { sType = ST_COMMAND_BUFFER_BEGIN_INFO, flags = CMD_BUFFER_USAGE_ONE_TIME_SUBMIT };
+        Check(vkBeginCommandBuffer(_cmd, &begin), "vkBeginCommandBuffer");
+        if (ts) vkCmdResetQueryPool(_cmd, _queryPool, 0, (uint)repeats * 2);
+        vkCmdBindPipeline(_cmd, PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        ulong set = _descSet;
+        vkCmdBindDescriptorSets(_cmd, PIPELINE_BIND_POINT_COMPUTE, _pipeLayout, 0, 1, &set, 0, null);
+        vkCmdPushConstants(_cmd, _pipeLayout, SHADER_STAGE_COMPUTE, 0, 16, &pc);
+        var barrier = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ, dstAccessMask = ACCESS_SHADER_WRITE | ACCESS_SHADER_READ };
+        for (int r = 0; r < repeats; r++)
+        {
+            if (r > 0)
+                vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_COMPUTE_SHADER, 0, 1, &barrier, 0, 0, 0, 0);
+            if (ts) vkCmdWriteTimestamp(_cmd, STAGE_TOP_OF_PIPE, _queryPool, (uint)(2 * r));
+            vkCmdDispatch(_cmd, groups, 1, 1);
+            if (ts) vkCmdWriteTimestamp(_cmd, STAGE_BOTTOM_OF_PIPE, _queryPool, (uint)(2 * r + 1));
+        }
+        var toHost = new VkMemoryBarrier { sType = ST_MEMORY_BARRIER, srcAccessMask = ACCESS_SHADER_WRITE, dstAccessMask = ACCESS_HOST_READ };
+        vkCmdPipelineBarrier(_cmd, STAGE_COMPUTE_SHADER, STAGE_HOST, 0, 1, &toHost, 0, 0, 0, 0);
+        Check(vkEndCommandBuffer(_cmd), "vkEndCommandBuffer");
+
+        nint cmd = _cmd;
+        var submit = new VkSubmitInfo { sType = ST_SUBMIT_INFO, commandBufferCount = 1, pCommandBuffers = (nint)(&cmd) };
+        Check(vkQueueSubmit(_queue, 1, &submit, 0), "vkQueueSubmit");
+        Check(vkQueueWaitIdle(_queue), "vkQueueWaitIdle");
+
+        if (!ts) return Array.Empty<double>();
+        var stamps = new ulong[repeats * 2];
+        fixed (ulong* s = stamps)
+            Check(vkGetQueryPoolResults(_device, _queryPool, 0, (uint)repeats * 2, (nuint)(stamps.Length * 8), s, 8, QUERY_RESULT_64 | QUERY_RESULT_WAIT), "vkGetQueryPoolResults");
+        ulong mask = _timestampBits >= 64 ? ulong.MaxValue : (1UL << (int)_timestampBits) - 1;
+        var us = new double[repeats];
+        for (int r = 0; r < repeats; r++)
+            us[r] = ((stamps[2 * r + 1] - stamps[2 * r]) & mask) * Info.TimestampPeriodNs / 1000.0;
+        return us;
+    }
+
+    public void Dispose()
+    {
+        vkDeviceWaitIdle(_device);
+        _dummy.Dispose();
+        foreach (var p in _pipelines.Values) vkDestroyPipeline(_device, p, 0);
+        foreach (var m in _modules) vkDestroyShaderModule(_device, m, 0);
+        vkDestroyQueryPool(_device, _queryPool, 0);
+        vkDestroyDescriptorPool(_device, _descPool, 0);
+        vkDestroyPipelineLayout(_device, _pipeLayout, 0);
+        vkDestroyDescriptorSetLayout(_device, _setLayout, 0);
+        vkDestroyCommandPool(_device, _cmdPool, 0);
+        vkDestroyDevice(_device, 0);
+    }
+}

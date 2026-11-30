@@ -1,0 +1,881 @@
+api,device,variant,test,expectation,lane,same,total,max_ulp
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/origin,exact,"value2",52158,65536,36
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/origin,exact,"value3",48641,65536,32
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/origin,exact,"grad2",21932,65536,235244
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/origin,exact,"grad3",14975,65536,1123965
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/origin,exact,"fbm3x8",8421,65536,6590464
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e5,exact,"value2",52453,65536,51
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e5,exact,"value3",48984,65536,64
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e5,exact,"grad2",34128,65536,840957952
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e5,exact,"grad3",27096,65536,115170
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1e5,exact,"fbm3x8",26798,65536,155648
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e6,exact,"value2",53782,65536,35
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e6,exact,"value3",50796,65536,23
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e6,exact,"grad2",49167,65536,51724
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e6,exact,"grad3",38295,65536,1652555776
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1e6,exact,"fbm3x8",41510,65536,45056
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-4e6,exact,"value2",59412,65536,4
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-4e6,exact,"value3",57399,65536,6
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-4e6,exact,"grad3",63547,65536,224
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-4e6,exact,"fbm3x8",63929,65536,1024
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/small,exact,"value2",55525,65536,5304
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/small,exact,"value3",51834,65536,5474
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/small,exact,"grad2",19745,65536,1782579204
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/small,exact,"grad3",11542,65536,1778898076
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/small,exact,"fbm3x8",5387,65536,1759018848
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/tiny,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/tiny,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/tiny,exact,"grad2",58438,65536,1783627775
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/tiny,exact,"grad3",55603,65536,1788870649
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/tiny,exact,"fbm3x8",43686,65536,1768734719
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/grid-2^-16,exact,"value2",51895,65536,1068
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/grid-2^-16,exact,"value3",47889,65536,25181
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/grid-2^-16,exact,"grad2",23124,65536,1772091523
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/grid-2^-16,exact,"grad3",14698,65536,1759480831
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/grid-2^-16,exact,"fbm3x8",7208,65536,54644736
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b+c*d",55532,65536,606
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"a/b",45821,65536,2
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"sqrt",54402,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"sin",5833,65536,1919871472
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"exp2",31931,65536,8279835
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"a/b",48017,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"sqrt",59690,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"sin",703,65536,2127287235
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"exp2",62566,65536,7978134
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softSin",16163,65536,1901716656
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softExp2",59329,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softSin",48939,65536,4278190080
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softExp2",65265,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"a%b (OpSRem)",21626,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"floorMod",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"floorDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"int->float",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"uint->float",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"float->int",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"floor",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"subgroup sum",65,256,128
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"lanes",256,256,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_fbm/chain,exact,"fbm3x8",8555,65536,2848768
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_div_hw/chain64,unreliable,"q=a/(q+b)",44120,65536,3
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",49864,65536,2
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sin_hw/chain64,unreliable,"q=sin(q+a)",18371,65536,16
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sin_soft/chain64,exact,"q=softSin(q+a)",23482,65536,8
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",59721,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",default,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",64412,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/origin,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/origin,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/origin,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/origin,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e5,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e5,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e6,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e6,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-4e6,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-4e6,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/small,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/small,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/small,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/small,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/tiny,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/tiny,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/tiny,exact,"grad2",64111,65536,35584955
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/tiny,exact,"grad3",63406,65536,35607280
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/tiny,exact,"fbm3x8",64234,65536,17087363
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"a/b",45821,65536,2
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"sqrt",54402,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"sin",5833,65536,1919871472
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"exp2",31931,65536,8279835
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"a/b",48017,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"sqrt",59690,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"sin",703,65536,2127287235
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"exp2",62566,65536,7978134
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softSin",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softSin",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"a%b (OpSRem)",21626,65536,inf
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"floorMod",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"floorDiv",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"int->float",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"uint->float",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"float->int",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"floor",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"subgroup sum",65,256,128
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"lanes",256,256,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_div_hw/chain64,unreliable,"q=a/(q+b)",49923,65536,2
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",49864,65536,2
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sin_hw/chain64,unreliable,"q=sin(q+a)",18371,65536,16
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",59721,65536,1
+1.3.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/origin,exact,"value2",52158,65536,36
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/origin,exact,"value3",48641,65536,32
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/origin,exact,"grad2",21932,65536,235244
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/origin,exact,"grad3",14975,65536,1123965
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/origin,exact,"fbm3x8",8421,65536,6590464
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e5,exact,"value2",52453,65536,51
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e5,exact,"value3",48984,65536,64
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e5,exact,"grad2",34128,65536,840957952
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e5,exact,"grad3",27096,65536,115170
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1e5,exact,"fbm3x8",26798,65536,155648
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e6,exact,"value2",53782,65536,35
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e6,exact,"value3",50796,65536,23
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e6,exact,"grad2",49167,65536,51724
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e6,exact,"grad3",38295,65536,1652555776
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1e6,exact,"fbm3x8",41510,65536,45056
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-4e6,exact,"value2",59412,65536,4
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-4e6,exact,"value3",57399,65536,6
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-4e6,exact,"grad3",63547,65536,224
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-4e6,exact,"fbm3x8",63929,65536,1024
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/small,exact,"value2",55525,65536,5304
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/small,exact,"value3",51834,65536,5474
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/small,exact,"grad2",19745,65536,1782579204
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/small,exact,"grad3",11542,65536,1778898076
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/small,exact,"fbm3x8",5387,65536,1759018848
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/tiny,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/tiny,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/tiny,exact,"grad2",17749,65536,1784676354
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/tiny,exact,"grad3",9976,65536,1793064955
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/tiny,exact,"fbm3x8",8224,65536,1777651716
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/grid-2^-16,exact,"value2",51895,65536,1068
+1.3.0,"AMD Radeon(TM) Graphics",default,t_value/grid-2^-16,exact,"value3",47889,65536,25181
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/grid-2^-16,exact,"grad2",23124,65536,1772091523
+1.3.0,"AMD Radeon(TM) Graphics",default,t_grad/grid-2^-16,exact,"grad3",14698,65536,1759480831
+1.3.0,"AMD Radeon(TM) Graphics",default,t_fbm/grid-2^-16,exact,"fbm3x8",7208,65536,54644736
+1.3.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b+c",54794,65536,750
+1.3.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b-c",54487,65536,5624
+1.3.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b+c*d",55532,65536,606
+1.3.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"c-a*b",54487,65536,5624
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"a/b",46528,65536,2
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"a/b",48302,65536,inf
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"sin",1048,65536,2106916143
+1.3.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softSin",64799,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softExp2",59329,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softSin",54977,65536,4278190080
+1.3.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softExp2",65265,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"floorMod",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"floorDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"int->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"uint->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"float->int",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"floor",65421,65536,1065353216
+1.3.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.3.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.3.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.3.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"floor(x)",57434,65536,1065353216
+1.3.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.3.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"lanes",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",default,b_fbm/chain,exact,"fbm3x8",8555,65536,2848768
+1.3.0,"AMD Radeon(TM) Graphics",default,b_div_hw/chain64,unreliable,"q=a/(q+b)",50519,65536,2
+1.3.0,"AMD Radeon(TM) Graphics",default,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",default,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.3.0,"AMD Radeon(TM) Graphics",default,b_sin_soft/chain64,exact,"q=softSin(q+a)",63744,65536,7
+1.3.0,"AMD Radeon(TM) Graphics",default,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",default,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",64412,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/origin,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/origin,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/origin,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/origin,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e5,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e5,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e6,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e6,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-4e6,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-4e6,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/small,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/small,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/small,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/small,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/tiny,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/tiny,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/tiny,exact,"grad2",64111,65536,35584955
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/tiny,exact,"grad3",63406,65536,35607280
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/tiny,exact,"fbm3x8",64234,65536,17087363
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"a/b",46528,65536,2
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"a/b",48302,65536,inf
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"sin",1048,65536,2106916143
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softSin",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softSin",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"floorMod",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"floorDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"int->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"uint->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"float->int",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"floor",65421,65536,1065353216
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"floor(x)",57434,65536,1065353216
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.3.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"lanes",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_div_hw/chain64,unreliable,"q=a/(q+b)",50519,65536,2
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/origin,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/origin,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/origin,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/origin,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e5,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e5,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e6,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e6,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-4e6,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-4e6,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/small,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/small,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/small,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/small,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/tiny,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/tiny,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/tiny,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/tiny,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/tiny,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"a/b",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"a/b",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"sin",1071,65536,2106916143
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softSin",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softSin",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"floorMod",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"floorDiv",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"int->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"uint->float",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"float->int",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"floor",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x*y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x+y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x-y",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"lanes",256,256,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_div_hw/chain64,unreliable,"q=a/(q+b)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.3.0,"AMD Radeon(TM) Graphics",precise-dp,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/origin,exact,"value2",52158,65536,36
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/origin,exact,"value3",48641,65536,32
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/origin,exact,"grad2",21932,65536,235244
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/origin,exact,"grad3",14975,65536,1123965
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/origin,exact,"fbm3x8",8421,65536,6590464
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e5,exact,"value2",52453,65536,51
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e5,exact,"value3",48984,65536,64
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e5,exact,"grad2",34128,65536,840957952
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e5,exact,"grad3",27096,65536,115170
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1e5,exact,"fbm3x8",26798,65536,155648
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e6,exact,"value2",53782,65536,35
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1e6,exact,"value3",50796,65536,23
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e6,exact,"grad2",49167,65536,51724
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1e6,exact,"grad3",38295,65536,1652555776
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1e6,exact,"fbm3x8",41510,65536,45056
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-4e6,exact,"value2",59412,65536,4
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-4e6,exact,"value3",57399,65536,6
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-4e6,exact,"grad3",63547,65536,224
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-4e6,exact,"fbm3x8",63929,65536,1024
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/small,exact,"value2",55525,65536,5304
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/small,exact,"value3",51834,65536,5474
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/small,exact,"grad2",19745,65536,1782579204
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/small,exact,"grad3",11542,65536,1778898076
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/small,exact,"fbm3x8",5387,65536,1759018848
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/tiny,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/tiny,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/tiny,exact,"grad2",58438,65536,1783627775
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/tiny,exact,"grad3",55603,65536,1788870649
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/tiny,exact,"fbm3x8",43686,65536,1768734719
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/grid-2^-16,exact,"value2",51895,65536,1068
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_value/grid-2^-16,exact,"value3",47889,65536,25181
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/grid-2^-16,exact,"grad2",23124,65536,1772091523
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_grad/grid-2^-16,exact,"grad3",14698,65536,1759480831
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_fbm/grid-2^-16,exact,"fbm3x8",7208,65536,54644736
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"a*b+c*d",55532,65536,606
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"a/b",45821,65536,2
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"sqrt",54402,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"sin",5833,65536,1919871472
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/typical,unreliable,"exp2",31931,65536,8279835
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"a/b",48017,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"sqrt",59690,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"sin",703,65536,2127287235
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_hwmath/bits,unreliable,"exp2",62566,65536,7978134
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softSin",16163,65536,1901716656
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/typical,exact,"softExp2",59329,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softSin",48939,65536,4278190080
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_softmath/bits,exact,"softExp2",65265,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"a%b (OpSRem)",21626,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"floorMod",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_int/random,mixed,"floorDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"int->float",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"uint->float",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"float->int",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_convert/random,exact,"floor",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"subgroup sum",65,256,128
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,t_reduce/256/group,mixed,"lanes",256,256,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_fbm/chain,exact,"fbm3x8",8555,65536,2848768
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_div_hw/chain64,unreliable,"q=a/(q+b)",44120,65536,3
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",49864,65536,2
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sin_hw/chain64,unreliable,"q=sin(q+a)",18371,65536,16
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_sin_soft/chain64,exact,"q=softSin(q+a)",23482,65536,8
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",59721,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",default,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",64412,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/origin,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/origin,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/origin,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/origin,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e5,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e5,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e6,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1e6,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-4e6,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-4e6,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/small,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/small,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/small,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/small,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/tiny,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/tiny,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/tiny,exact,"grad2",64111,65536,35584955
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/tiny,exact,"grad3",63406,65536,35607280
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/tiny,exact,"fbm3x8",64234,65536,17087363
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"a/b",45821,65536,2
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"sqrt",54402,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"sin",5833,65536,1919871472
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/typical,unreliable,"exp2",31931,65536,8279835
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"a/b",48017,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"sqrt",59690,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"sin",703,65536,2127287235
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_hwmath/bits,unreliable,"exp2",62566,65536,7978134
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softSin",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softSin",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"a%b (OpSRem)",21626,65536,inf
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"floorMod",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_int/random,mixed,"floorDiv",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"int->float",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"uint->float",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"float->int",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_convert/random,exact,"floor",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"subgroup sum",65,256,128
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,t_reduce/256/group,mixed,"lanes",256,256,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_div_hw/chain64,unreliable,"q=a/(q+b)",49923,65536,2
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",49864,65536,2
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sin_hw/chain64,unreliable,"q=sin(q+a)",18371,65536,16
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",59721,65536,1
+1.4.0,"NVIDIA GeForce RTX 3080 Ti",precise,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/origin,exact,"value2",52158,65536,36
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/origin,exact,"value3",48641,65536,32
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/origin,exact,"grad2",21932,65536,235244
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/origin,exact,"grad3",14975,65536,1123965
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/origin,exact,"fbm3x8",8421,65536,6590464
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e5,exact,"value2",52453,65536,51
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e5,exact,"value3",48984,65536,64
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e5,exact,"grad2",34128,65536,840957952
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e5,exact,"grad3",27096,65536,115170
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1e5,exact,"fbm3x8",26798,65536,155648
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e6,exact,"value2",53782,65536,35
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1e6,exact,"value3",50796,65536,23
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e6,exact,"grad2",49167,65536,51724
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1e6,exact,"grad3",38295,65536,1652555776
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1e6,exact,"fbm3x8",41510,65536,45056
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-4e6,exact,"value2",59412,65536,4
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-4e6,exact,"value3",57399,65536,6
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-4e6,exact,"grad3",63547,65536,224
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-4e6,exact,"fbm3x8",63929,65536,1024
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/small,exact,"value2",55525,65536,5304
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/small,exact,"value3",51834,65536,5474
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/small,exact,"grad2",19745,65536,1782579204
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/small,exact,"grad3",11542,65536,1778898076
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/small,exact,"fbm3x8",5387,65536,1759018848
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/tiny,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/tiny,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/tiny,exact,"grad2",17749,65536,1784676354
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/tiny,exact,"grad3",9976,65536,1793064955
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/tiny,exact,"fbm3x8",8224,65536,1777651716
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/grid-2^-16,exact,"value2",51895,65536,1068
+1.4.0,"AMD Radeon(TM) Graphics",default,t_value/grid-2^-16,exact,"value3",47889,65536,25181
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/grid-2^-16,exact,"grad2",23124,65536,1772091523
+1.4.0,"AMD Radeon(TM) Graphics",default,t_grad/grid-2^-16,exact,"grad3",14698,65536,1759480831
+1.4.0,"AMD Radeon(TM) Graphics",default,t_fbm/grid-2^-16,exact,"fbm3x8",7208,65536,54644736
+1.4.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b+c",54794,65536,750
+1.4.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b-c",54487,65536,5624
+1.4.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"a*b+c*d",55532,65536,606
+1.4.0,"AMD Radeon(TM) Graphics",default,t_muladd/typical,exact,"c-a*b",54487,65536,5624
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"a/b",46528,65536,2
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"a/b",48302,65536,inf
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"sin",1048,65536,2106916143
+1.4.0,"AMD Radeon(TM) Graphics",default,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softSin",64799,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/typical,exact,"softExp2",59329,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softSin",54977,65536,4278190080
+1.4.0,"AMD Radeon(TM) Graphics",default,t_softmath/bits,exact,"softExp2",65265,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"floorMod",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_int/random,mixed,"floorDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"int->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"uint->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"float->int",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_convert/random,exact,"floor",65421,65536,1065353216
+1.4.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.4.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.4.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.4.0,"AMD Radeon(TM) Graphics",default,t_denorm/subnormal,device,"floor(x)",57434,65536,1065353216
+1.4.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.4.0,"AMD Radeon(TM) Graphics",default,t_reduce/256/group,mixed,"lanes",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",default,b_fbm/chain,exact,"fbm3x8",8555,65536,2848768
+1.4.0,"AMD Radeon(TM) Graphics",default,b_div_hw/chain64,unreliable,"q=a/(q+b)",50519,65536,2
+1.4.0,"AMD Radeon(TM) Graphics",default,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",default,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.4.0,"AMD Radeon(TM) Graphics",default,b_sin_soft/chain64,exact,"q=softSin(q+a)",63744,65536,7
+1.4.0,"AMD Radeon(TM) Graphics",default,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",default,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",64412,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/origin,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/origin,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/origin,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/origin,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e5,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e5,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e6,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1e6,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-4e6,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-4e6,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/small,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/small,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/small,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/small,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/tiny,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/tiny,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/tiny,exact,"grad2",64111,65536,35584955
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/tiny,exact,"grad3",63406,65536,35607280
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/tiny,exact,"fbm3x8",64234,65536,17087363
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"a/b",46528,65536,2
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"a/b",48302,65536,inf
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"sin",1048,65536,2106916143
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softSin",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softSin",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"floorMod",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_int/random,mixed,"floorDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"int->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"uint->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"float->int",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_convert/random,exact,"floor",65421,65536,1065353216
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x*y",50002,65536,92256874
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x+y",58683,65536,8387998
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"x-y",58739,65536,8387723
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_denorm/subnormal,device,"floor(x)",57434,65536,1065353216
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.4.0,"AMD Radeon(TM) Graphics",precise,t_reduce/256/group,mixed,"lanes",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_div_hw/chain64,unreliable,"q=a/(q+b)",50519,65536,2
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg3d.x^y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg3d.z",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hash/random,exact,"pcg4d.w",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/origin,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/origin,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/origin,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/origin,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/origin,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e5,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e5,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e5,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e5,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1e5,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e6,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1e6,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e6,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1e6,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-4e6,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-4e6,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-4e6,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-4e6,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-4e6,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1.6e7,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/far-1.6e7,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1.6e7,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/far-1.6e7,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/far-1.6e7,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/small,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/small,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/small,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/small,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/small,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/tiny,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/tiny,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/tiny,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/tiny,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/tiny,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/grid-2^-16,exact,"value2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_value/grid-2^-16,exact,"value3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/grid-2^-16,exact,"grad2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_grad/grid-2^-16,exact,"grad3",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_fbm/grid-2^-16,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b+c",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b-c",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"a*b+c*d",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_muladd/typical,exact,"c-a*b",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"a/b",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"sqrt",55582,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"sin",8119,65536,975753995
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/typical,unreliable,"exp2",62166,65536,8279835
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"a/b",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"sqrt",60292,65536,inf
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"sin",1071,65536,2106916143
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_hwmath/bits,unreliable,"exp2",64945,65536,7978134
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softSin",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/typical,exact,"softExp2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softSqrt",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softSin",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_softmath/bits,exact,"softExp2",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"a%b (OpSRem)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"a/b (OpSDiv)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"floorMod",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_int/random,mixed,"floorDiv",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"int->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"uint->float",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"float->int",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_convert/random,exact,"floor",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x*y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x+y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"x-y",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_denorm/subnormal,device,"floor(x)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"tree sum",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"subgroup sum",50,256,192
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,t_reduce/256/group,mixed,"lanes",256,256,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_fbm/chain,exact,"fbm3x8",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_div_hw/chain64,unreliable,"q=a/(q+b)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_div_soft/chain64,exact,"q=softDiv(a,q+b)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_sqrt_hw/chain64,unreliable,"q=sqrt(q+a)",54738,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_sqrt_soft/chain64,exact,"q=softSqrt(q+a)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_sin_hw/chain64,unreliable,"q=sin(q+a)",21383,65536,10
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_sin_soft/chain64,exact,"q=softSin(q+a)",65536,65536,0
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_exp2_hw/chain64,unreliable,"q=exp2(-q)+a",64952,65536,1
+1.4.0,"AMD Radeon(TM) Graphics",precise-dp,b_exp2_soft/chain64,exact,"q=softExp2(-q)+a",65536,65536,0

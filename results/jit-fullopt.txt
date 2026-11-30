@@ -1,0 +1,58 @@
+; Assembly listing for method BitExactCheck.CpuChecks:MulAdd(float,float,float):float (FullOpts)
+; Emitting BLENDED_CODE for generic X64 + VEX + EVEX on Windows
+; FullOpts code
+; optimized code
+; rsp based frame
+; partially interruptible
+; No PGO data
+
+G_M000_IG01:                ;; offset=0x0000
+ 
+G_M000_IG02:                ;; offset=0x0000
+       vmulss   xmm0, xmm0, xmm1
+       vaddss   xmm0, xmm0, xmm2
+ 
+G_M000_IG03:                ;; offset=0x0008
+       ret      
+ 
+; Total bytes of code 9
+
+; Assembly listing for method BitExactCheck.CpuChecks:MulSub(float,float,float):float (FullOpts)
+; Emitting BLENDED_CODE for generic X64 + VEX + EVEX on Windows
+; FullOpts code
+; optimized code
+; rsp based frame
+; partially interruptible
+; No PGO data
+
+G_M000_IG01:                ;; offset=0x0000
+ 
+G_M000_IG02:                ;; offset=0x0000
+       vmulss   xmm0, xmm0, xmm1
+       vsubss   xmm0, xmm2, xmm0
+ 
+G_M000_IG03:                ;; offset=0x0008
+       ret      
+ 
+; Total bytes of code 9
+
+; Assembly listing for method BitExactCheck.CpuChecks:MulAddMul(float,float,float,float):float (FullOpts)
+; Emitting BLENDED_CODE for generic X64 + VEX + EVEX on Windows
+; FullOpts code
+; optimized code
+; rsp based frame
+; partially interruptible
+; No PGO data
+
+G_M000_IG01:                ;; offset=0x0000
+ 
+G_M000_IG02:                ;; offset=0x0000
+       vmulss   xmm0, xmm0, xmm1
+       vmulss   xmm1, xmm2, xmm3
+       vaddss   xmm0, xmm0, xmm1
+ 
+G_M000_IG03:                ;; offset=0x000C
+       ret      
+ 
+; Total bytes of code 13
+
