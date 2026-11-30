@@ -3,7 +3,7 @@ using System.Numerics;
 namespace BitExact.Cpu;
 
 /// <summary>
-/// C# mirror of shaders/lib/bx_softmath.slang.
+/// C# mirror of slang/bx_softmath.slang.
 /// SoftDivBits / SoftSqrtBits are integer-only and correctly rounded; the
 /// test suite checks them against the CPU's IEEE divss / sqrtss.
 /// SoftSin / SoftCos / SoftExp2 use only float add, sub, mul and floor.

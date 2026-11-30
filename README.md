@@ -37,8 +37,11 @@ the software functions are than the hardware instructions on that device.
 
 ## 2. Use it in your project
 
-1. **Copy** `shaders/lib/*.slang` into your shader tree and `import` what you
-   need (`bx_hash`, `bx_noise`, `bx_softmath`, `bx_terrain`).
+1. **Copy** the [`slang/`](slang) directory into your shader tree (or add this
+   repository as a git submodule) and `import` what you need (`bx_hash`,
+   `bx_noise`, `bx_softmath`, `bx_detmath`, `bx_terrain`, `bx_probe`). It is
+   pure Slang with no bindings or host code; [slang/README.md](slang/README.md)
+   lists the modules and the optional defines.
 2. **Compile with** `slangc -fp-mode precise` (puts `NoContraction` on every
    float operation; without it drivers fuse multiply-adds differently).
 3. **Check the device at start-up** with the same source and flags you will
@@ -72,28 +75,42 @@ height map plus the self-test entry) and 40 lines of C#: self-test, one
 dispatch, bit-for-bit comparison with the CPU.
 
 ```powershell
-& "$env:VULKAN_SDK\Bin\slangc.exe" examples/Minimal/heights.slang -I shaders/lib -target spirv -fvk-use-entrypoint-name -fp-mode precise -DBX_AUDIT -o examples/Minimal/heights.spv
+& "$env:VULKAN_SDK\Bin\slangc.exe" examples/Minimal/heights.slang -I slang -target spirv -fvk-use-entrypoint-name -fp-mode precise -DBX_AUDIT -o examples/Minimal/heights.spv
 dotnet run --project examples/Minimal -c Release
+```
+
+[`examples/MinimalCpp`](examples/MinimalCpp): the same in C++ with the plain
+Vulkan C API. The CPU reference is not hand-written: `slangc -target cpp`
+generates it from the same library code (`reference.slang`), compiled with
+`-ffp-contract=off`. Needs slangc, the Vulkan headers and clang++ or g++;
+Vulkan is loaded at run time.
+
+```powershell
+./examples/MinimalCpp/build.ps1      # builds shaders.spv, reference.cpp, minimal.exe and runs it
 ```
 
 ## 4. What is here
 
 | path | what |
 |---|---|
-| `shaders/lib/bx_hash.slang` | PCG hashes, lattice hashes, `floorMod` / `floorDiv` |
-| `shaders/lib/bx_noise.slang` | value / gradient noise, fBm; fixed-point `gradNoise3Q` / `fbm3Q`; `ftz` |
-| `shaders/lib/bx_softmath.slang` | `cr` tier, correctly rounded: division and sqrt (integer; hardware estimate + exact correction; normal-operand variant; Dekker variant); sin, cos, exp2, exp, log/log2 (table reduction), atan2, pow |
-| `shaders/lib/bx_detmath.slang` | `det` tier, deterministic but not correctly rounded (≤ 3 ulp): `detRcp`, `detDiv`, `detSqrt`, `detRsqrt` from + − × and bit operations only |
-| `shaders/lib/bx_terrain.slang` | per-cell operators of the terrain pipeline (fill, flat routing, labels, drainage), shared by GPU and CPU |
+| `slang/bx_hash.slang` | PCG hashes, lattice hashes, `floorMod` / `floorDiv` |
+| `slang/bx_noise.slang` | value / gradient noise, fBm; fixed-point `gradNoise3Q` / `fbm3Q`; `ftz` |
+| `slang/bx_softmath.slang` | `cr` tier, correctly rounded: division and sqrt (integer; hardware estimate + exact correction; normal-operand variant; Dekker variant); sin, cos, exp2, exp, log/log2 (table reduction), atan2, pow |
+| `slang/bx_detmath.slang` | `det` tier, deterministic but not correctly rounded (≤ 3 ulp): `detRcp`, `detDiv`, `detSqrt`, `detRsqrt` from + − × and bit operations only |
+| `slang/bx_terrain.slang` | per-cell operators of the terrain pipeline (fill, flat routing, labels, drainage), shared by GPU and CPU |
+| `slang/bx_probe.slang` | the self-test kernel body `kProbe` |
+| `shaders/lib/bx_kernels.slang` | test, benchmark and exhaustive kernel bodies of the harness (not part of the library) |
 | `shaders/primitives.slang` | fixed-tree reduction, scan, stable radix sort, flow accumulation by pointer jumping |
 | `shaders/terrain.slang` | depression filling, lakes, outlets, chunked windows, implicit stream-power erosion |
-| `shaders/basins.slang` | depression filling by basin merging (Borůvka, 64-bit integer atomics) and lake labels by min-hooking |
+| `shaders/basins.slang` | depression filling by basin merging (Borůvka, 64-bit integer atomics), lake labels by min-hooking, flat distances by breadth-first search |
 | `shaders/fma.slang` | `OpFmaKHR` probe and FMA division (needs `VK_KHR_shader_fma`; not part of the library) |
 | `shaders/audit/` | deliberately broken shaders the SPIR-V audit must reject |
 | `shaders/selftest.slang` | the self-test kernel alone |
 | `shaders/cpu/bx_cpu.slang` | CPU export of the same code (slangc → C++ → DLL) |
 | `src/BitExact/` | C# reference (`Cpu/`), minimal Vulkan runner (`Vulkan/`), `DeviceProbe`, SPIR-V whitelist audit (`SpirvAudit`) |
 | `tools/SelfTest/` | the per-device verdict above |
+| `examples/` | `Minimal` (C#) and `MinimalCpp` (C++): self-test, one dispatch, comparison with the CPU |
+| `docs/hardware-report.md` | how to submit results from other hardware |
 | `tools/BitExactCheck/` | the measurement harness behind REPORT.md |
 
 ## 5. Reproduce the measurements
@@ -120,8 +137,10 @@ slangc 2026.17) and a Vulkan 1.2+ driver. No NuGet packages.
 ## Contributing results
 
 The interesting data is on hardware we don't have (Intel, Apple via MoltenVK,
-mobile, Linux drivers, older generations). Run `tools/SelfTest`, `all` and
-`exhaustive`, and send the generated Markdown.
+mobile, Linux drivers, older generations). [docs/hardware-report.md](docs/hardware-report.md)
+says what to run (`tools/SelfTest -- --json --md --bench`, optionally
+`compare` and `exhaustive`), what the summary contains, and gives the template
+for a report.
 
 ## License
 

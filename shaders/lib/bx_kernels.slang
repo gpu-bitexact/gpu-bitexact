@@ -8,6 +8,7 @@ import bx_hash;
 import bx_noise;
 import bx_softmath;
 import bx_detmath;
+__exported import bx_probe;
 
 float f(uint bits) { return asfloat(bits); }
 uint u(float x) { return asuint(x); }
@@ -386,6 +387,26 @@ public uint4 bPowSoft(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+// pow with a changing base (the log is not loop-invariant)
+public uint4 bPowvHw(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = pow(q * 0.5f + a, 0.75f);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+public uint4 bPowvSoft(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softPow(q * 0.5f + a, 0.75f);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+public uint4 bPowvRat(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softPowRational(q * 0.5f + a, 0.75f);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 // round-2 versions (division inside log), for comparison
 public uint4 bLogRat(uint i, uint iters, uint seed)
 {
@@ -459,16 +480,5 @@ public uint4 xTransc(uint bits)
     return uint4(u(softExp(f(bits))), u(softLog(f(bits))), u(softAtan2(f(bits), second)), u(softPow(f(bits), second)));
 }
 
-// ------------------------------------------------------------- self-test
+// self-test: kProbe is in bx_probe (library)
 
-public uint4 kProbe(uint4 v)
-{
-    float a = f(v.x), b = f(v.y), c = f(v.z);
-    uint mix = softDivBits(v.x, v.y) ^ (softSqrtBits(v.y) * 3u) ^ (u(softSin(c)) * 5u) ^ (u(softExp2(a * 0.25f)) * 7u)
-             ^ (softDivFastBits(v.y, v.x) * 11u) ^ (softSqrtFastBits(v.z) * 13u);
-    float q = gradNoise3Q(int(v.w), int(v.x), int(v.y >> 16u), v.z & 0xFFFFu, v.z >> 16u, v.w & 0xFFFFu, v.y);
-    return uint4(u(a * b + c),                // contraction detector
-                 u(fbm3(a, b, c, v.w, 6u)),   // noise, possibly far from the origin
-                 mix,                         // software math
-                 uint(floorMod(int(v.w), 7)) ^ (v.w * 2654435761u) ^ u(float(int(v.w))) ^ u(q));
-}

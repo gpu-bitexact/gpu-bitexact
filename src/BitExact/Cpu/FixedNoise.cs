@@ -3,7 +3,7 @@ using static BitExact.Cpu.Hash;
 namespace BitExact.Cpu;
 
 /// <summary>
-/// C# mirror of the fixed-point interface in shaders/lib/bx_noise.slang:
+/// C# mirror of the fixed-point interface in slang/bx_noise.slang:
 /// integer cell + 16-bit fraction, every float result passed through a
 /// bit-level flush-to-zero so subnormals never reach a float operation.
 /// </summary>

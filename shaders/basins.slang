@@ -281,3 +281,89 @@ KERNEL void cc_jump(uint3 id : SV_DispatchThreadID)
     if (qq != q)
         b3.Store(12u, 1u);
 }
+
+// ---- flat distance by breadth-first search (level-synchronous frontier).
+// dist(c) = 0 on the map edge and where a neighbour has a lower W, else
+// 1 + min over equal-W neighbours: the length of the shortest equal-W path to
+// such a cell. Level L marks every unvisited equal-W neighbour of the level-L
+// frontier with L + 1 (atomic compare-exchange INF -> L + 1) and appends it to
+// the next frontier. The first level that reaches a cell is its distance, so
+// the values do not depend on the order inside a level. Frontier buffers:
+// word 0 = count, cells from word 4.
+
+uint validMask(uint i, out int x, out int y)
+{
+    int w = int(1u << pc.base);
+    x = int(i) & (w - 1);
+    y = int(i >> pc.base);
+    uint valid = 0u;
+    for (int k = 0; k < 8; k++)
+    {
+        int nx = x + ndx(k), ny = y + ndy(k);
+        if (nx >= 0 && ny >= 0 && nx < w && ny < w)
+            valid |= 1u << uint(k);
+    }
+    return valid;
+}
+
+void push(RWByteAddressBuffer f, uint cell)
+{
+    uint pos;
+    f.InterlockedAdd(0u, 1u, pos);
+    f.Store((4u + pos) * 4u, cell);
+}
+
+// b0 = W keys -> b1 = dist (0 on sources, INF elsewhere), b2 = frontier (sources).
+KERNEL void fd_init(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    int x, y;
+    uint valid = validMask(i, x, y);
+    int w = int(1u << pc.base);
+    uint wi = ld(b0, i);
+    bool source = valid != 0xFFu;                       // map edge
+    for (int k = 0; k < 8 && !source; k++)
+        if ((valid & (1u << uint(k))) != 0u && ld(b0, uint((y + ndy(k)) * w + x + ndx(k))) < wi)
+            source = true;
+    st(b1, i, source ? 0u : INF);
+    if (source)
+        push(b2, i);
+}
+
+// One thread: b2 = current frontier -> b3 = indirect group count (x, 1, 1);
+// b1 = next frontier, count reset to 0.
+KERNEL void fd_args(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x != 0u)
+        return;
+    uint c = b2.Load(0u);
+    b3.Store3(0u, uint3((c + WG - 1u) / WG, 1u, 1u));
+    b1.Store(0u, 0u);
+}
+
+// Level pc.seed: b0 = W keys, b1 = dist, b2 = current frontier -> b3 = next frontier.
+KERNEL void fd_expand(uint3 id : SV_DispatchThreadID)
+{
+    uint t = id.x;
+    if (t >= b2.Load(0u))
+        return;
+    uint c = b2.Load((4u + t) * 4u);
+    int x, y;
+    uint valid = validMask(c, x, y);
+    int w = int(1u << pc.base);
+    uint wc = ld(b0, c);
+    for (int k = 0; k < 8; k++)
+    {
+        if ((valid & (1u << uint(k))) == 0u)
+            continue;
+        uint j = uint((y + ndy(k)) * w + x + ndx(k));
+        if (ld(b0, j) != wc)
+            continue;
+        uint old;
+        b1.InterlockedCompareExchange(j * 4u, INF, pc.seed + 1u, old);
+        if (old == INF)
+            push(b3, j);
+    }
+}

@@ -114,7 +114,7 @@ The CPU implementation is the source of truth. It must evaluate the same
 expressions in the same order with binary32 floats.
 
 - Use explicit parentheses everywhere; keep each expression identical in the
-  Slang and C# files (`shaders/lib/*.slang` ↔ `src/BitExact/Cpu/*.cs`).
+  Slang and C# files (`slang/*.slang` ↔ `src/BitExact/Cpu/*.cs`).
 - **.NET (RyuJIT, x64) does not contract.** [measured] `a*b + c`, `c - a*b` and
   `a*b + c*d` compile to `vmulss` + `vaddss`/`vsubss` at Tier 0, Tier 1 and
   with `DOTNET_TieredCompilation=0`, on a CPU that supports FMA3; the JIT
@@ -138,7 +138,7 @@ expressions in the same order with binary32 floats.
 
 ## 4. Software math
 
-`shaders/lib/bx_softmath.slang` (mirror: `src/BitExact/Cpu/SoftMath.cs`).
+`slang/bx_softmath.slang` (mirror: `src/BitExact/Cpu/SoftMath.cs`).
 
 | function | method | result | GPU vs CPU [measured] |
 |---|---|---|---|
@@ -151,10 +151,10 @@ expressions in the same order with binary32 floats.
 | `softDivNormalBits` | `softDivFast` without the range tests, for callers that guarantee normal operands and a normal quotient (`divInContract`); the rare estimate that is still off keeps the exact slow path | correctly rounded within the contract; outside it unspecified but still device-independent | identical to `softDivBits` wherever the contract holds, for **all 2^32 dividends** and **all 2^32 divisors** on both GPUs |
 | `softDivRcpBits` | the same with the estimate `n · (1/d)` from the hardware reciprocal and two correction steps | as above | as above |
 | `softExp` | fdlibm-style x = n·ln2 + r with two-part ln 2, Taylor degree 7, 2^n on the exponent bits; below 2^-126 → +0 | ≤1 ulp on [-87, 88] | identical for **all 2^32 inputs** |
-| `softLog`, `softLog2` | round 4: table reduction without division: 2^k·m, m_i from the top 6 bits of m, d = m − m_i exact, r = d·RN(1/m_i), log(m_i) as a (hi, lo) pair, degree-5 log1p(r), Fast2Sum | ≤1 ulp over **all** positive normal inputs, 99.98% exact (log and log2) | identical for **all 2^32 inputs** (log) |
+| `softLog`, `softLog2` | table reduction without division: 2^k·m, m_i from the top 4 bits of m, d = m − m_i exact, r = d·RN(1/m_i), log(m_i) as a (hi, lo) pair, degree-8 log1p(r); log2 as a double-float (Fast2Sum, TwoSum, Dekker product with log2 e). The 16-entry tables are select trees, not arrays (round 5: arrays end up in per-thread memory on NVIDIA); `-DBX_LOG_ARRAY` uses arrays, same bits | ≤1 ulp over **all** positive normal inputs; 99.94% (log) and 99.97% (log2) exact | identical for **all 2^32 inputs** (log), both table forms |
 | `softLogRational`, `softLog2Rational` | the round-2 version: fdlibm/FreeBSD `logf` polynomial in s = f/(2+f) with `softDivFast` | ≤1 ulp (log), ≤2 ulp (log2) over all positive normals, 99.3% exact | identical for **all 2^32 inputs** (log) |
 | `softAtan`, `softAtan2` | Cephes `atanf` reduction (uses `softDivFast`) and polynomial; C99 special cases for zeros and infinities; signs set on the bits | ≤3 ulp (atan2, exponents ±20) | identical for 2^32 pairs (every bit pattern as y, x hashed) |
-| `softPow` | round 4: log2\|x\| from the table as a double-float, Dekker's exact product with y, 2^(hi + lo); C99 special cases (negative x with integer y, zeros, infinities) | ≤1 ulp for x ∈ [0.5, 2], y ∈ [-8, 8], for x ∈ [1e-3, 1e3], y ∈ [-4, 4] and for x ∈ [e^-80, e^80], y ∈ [-1, 1] | identical for 2^32 pairs |
+| `softPow` | log2\|x\| from the table as a double-float (renormalized before the product), Dekker's exact product with y, 2^(hi + lo); C99 special cases (negative x with integer y, zeros, infinities) | ≤1 ulp for x ∈ [0.5, 2], y ∈ [-8, 8], for x ∈ [1e-3, 1e3], y ∈ [-4, 4] and for x ∈ [e^-80, e^80], y ∈ [-1, 1] | identical for 2^32 pairs |
 | `softPowRational` | the round-2 version: 2^(y·log2\|x\|) in single floats | ≤9 / 42 / 84 ulp on the same three ranges; error grows with \|y·log2 x\| | identical for 2^32 pairs |
 
 **Tiers.** Every function in this library is deterministic: given the
@@ -461,7 +461,7 @@ order of the updates. That holds whenever the algorithm is the unique fixed
 point of a monotone operator built from exact operations, because then every
 schedule that runs to convergence (Jacobi, in-place Gauss–Seidel, tiles in
 shared memory, chunks in any order, any number of threads) lands on the same
-values. `shaders/lib/bx_terrain.slang` uses four:
+values. `slang/bx_terrain.slang` uses four:
 
 | step | update | why the fixed point is unique |
 |---|---|---|
@@ -521,8 +521,17 @@ identical to priority-flood + BFS on the CPU and to the tile relaxation, on
 NVIDIA and AMD (`results/2026-11-30-round4-depressions-4096.md`).
 
 Flats still need receivers: the filled surface is flat over every lake. The
-pipeline keeps the breadth-first distance to the nearest draining cell (the
-tile relaxation above), so receivers, outlets and drainage area are unchanged.
+pipeline keeps the breadth-first distance to the nearest draining cell, so
+receivers, outlets and drainage area are unchanged. Since round 5 it is also
+computed as a breadth-first search (`fd_*` in `shaders/basins.slang`): level
+L marks each unvisited equal-W neighbour of the level-L frontier with L + 1
+by an atomic compare-exchange from +inf and appends it to the next frontier.
+A cell's value is the first level that reaches it, so the order of the
+atomics inside a level changes only the order of the frontier, never a
+value; the result is the same fixed point as the relaxation. [measured]
+identical to the relaxation and to the CPU's breadth-first search, 4096² on
+NVIDIA and AMD (about 4,000 levels, one indirect dispatch each) and 1024² on
+lavapipe.
 A hashed secondary key or any other tie-break would be just as deterministic
 but would route water differently and change the results; it is not used.
 

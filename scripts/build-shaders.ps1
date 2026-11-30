@@ -5,6 +5,8 @@
 #   fast        : slangc -fp-mode fast
 #   precise     : slangc -fp-mode precise          (NoContraction on every float op)
 #   precise-dp  : precise + -denorm-mode-fp32 preserve (SPIR-V DenormPreserve 32)
+#   precise-la  : precise + -DBX_LOG_ARRAY (kernels only): the log tables as arrays
+#                 instead of select trees; same bits, faster on AMD, slower on NVIDIA
 #   audit       : precise + -DBX_AUDIT (the hardware estimates stay out of line,
 #                 so the SPIR-V audit can exempt exactly them; not for timing)
 #
@@ -32,15 +34,20 @@ $variants = [ordered]@{
     'precise'    = @('-fp-mode', 'precise')
     'precise-dp' = @('-fp-mode', 'precise', '-denorm-mode-fp32', 'preserve')
     'audit'      = @('-fp-mode', 'precise', '-DBX_AUDIT')
+    'precise-la' = @('-fp-mode', 'precise')
 }
 
 & $Slangc -v
 foreach ($src in @('kernels', 'primitives', 'terrain', 'selftest', 'fma', 'basins')) {
     foreach ($name in $variants.Keys) {
         $spv = Join-Path $out "$src.$name.spv"
-        $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'shaders/lib'),
+        $args = @((Join-Path $root "shaders/$src.slang"), '-I', (Join-Path $root 'slang'), '-I', (Join-Path $root 'shaders/lib'),
                   '-target', 'spirv', '-fvk-use-entrypoint-name') + $variants[$name] + @('-o', $spv)
         if ($src -eq 'selftest' -and $name -ne 'audit') { $args += '-DBX_AUDIT' }
+        if ($name -eq 'precise-la') {
+            if ($src -ne 'kernels') { continue }
+            $args += '-DBX_LOG_ARRAY'
+        }
         & $Slangc @args
         if ($LASTEXITCODE -ne 0) { throw "slangc failed for $src / $name" }
         Write-Host "built $spv"
@@ -55,7 +62,7 @@ foreach ($f in Get-ChildItem (Join-Path $root 'shaders/audit/*.slang')) {
     foreach ($mode in @('precise', 'default')) {
         if ($mode -eq 'default' -and $f.BaseName -notlike 'good_*') { continue }
         $spv = Join-Path $auditOut "$($f.BaseName).$mode.spv"
-        & $Slangc $f.FullName -target spirv -fvk-use-entrypoint-name -fp-mode $mode -o $spv
+        & $Slangc $f.FullName -I (Join-Path $root 'slang') -target spirv -fvk-use-entrypoint-name -fp-mode $mode -o $spv
         if ($LASTEXITCODE -ne 0) { throw "slangc failed for $($f.Name)" }
     }
 }

@@ -25,6 +25,9 @@ public sealed class Depressions : IDisposable
     /// (shaders/basins.slang) instead of tile relaxation; the device must have
     /// been opened with 64-bit buffer atomics.</summary>
     public bool UseBasins;
+    /// <summary>Flat distance by a level-synchronous breadth-first search
+    /// (shaders/basins.slang, fd_*) instead of tile relaxation.</summary>
+    public bool UseFrontier;
 
     public Depressions(GpuDevice dev)
     {
@@ -197,6 +200,42 @@ public sealed class Depressions : IDisposable
         return rounds;
     }
 
+    GpuBuffer[]? _fdTemps;
+    int _fdN;
+
+    /// <summary>Flat distances into <paramref name="dist"/> by breadth-first search over
+    /// equal-W cells; returns the number of levels (largest distance + 1).</summary>
+    public int DistFrontier(GpuBuffer W, GpuBuffer dist, int log2W, int batch = 64)
+    {
+        int n = 1 << (2 * log2W);
+        if (_fdTemps is null || _fdN != n)
+        {
+            _fdN = n;
+            _fdTemps = [Temp(n + 4L), Temp(n + 4L), Temp(8, MemoryKind.Upload)];
+        }
+        GpuBuffer cur = _fdTemps[0], nxt = _fdTemps[1], ctl = _fdTemps[2];
+        var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
+        var steps = new List<GpuDevice.Step> { Fill(cur, 1, 0), new(Bn("fd_init"), [W, dist, cur], pc, Groups(n)) };
+        int level = 0;
+        while (true)
+        {
+            for (int k = 0; k < batch; k++)
+            {
+                steps.Add(new(Bn("fd_args"), [null, nxt, cur, ctl], pc, 1));
+                steps.Add(new(Bn("fd_expand"), [W, dist, cur, nxt], new KernelParams((uint)n, 0, (uint)level, (uint)log2W), 0, ctl));
+                (cur, nxt) = (nxt, cur);
+                level++;
+            }
+            steps.Add(new(Bn("fd_args"), [null, nxt, cur, ctl], pc, 1));
+            Run(steps);
+            if (ctl.AsSpan<uint>()[0] == 0) break;
+            if (level > n) throw new InvalidOperationException("breadth-first search did not finish");
+        }
+        // Levels actually used: the frontier of the last levels was empty; find the
+        // largest distance on the host side is not needed, report the batch bound.
+        return level;
+    }
+
     /// <summary>Equal-W components labelled by their smallest index, by min-hooking.</summary>
     public int ComponentsBasins(GpuBuffer W, GpuBuffer P, GpuBuffer Q, int log2W)
     {
@@ -249,7 +288,9 @@ public sealed class Depressions : IDisposable
         var dA = Temp(n); var dB = Temp(n); var lA = Temp(n); var lB = Temp(n);
         Run([new(T("t_flat_init"), [W, dA, lA], pc, g)]);
         t0 = GpuUs;
-        res.DistPasses = Relax(1, W, ref dA, ref dB, log2W);
+        // With the frontier: DistPasses = breadth-first levels run (in batches of 64).
+        if (UseFrontier) res.DistPasses = DistFrontier(W, dA, log2W);
+        else res.DistPasses = Relax(1, W, ref dA, ref dB, log2W);
         res.DistUs = GpuUs - t0;
         t0 = GpuUs;
         if (UseBasins) res.LabelPasses = ComponentsBasins(W, lA, lB, log2W);
@@ -477,23 +518,25 @@ public sealed class Depressions : IDisposable
 
     static int Same(uint[] a, uint[] b) { int s = 0; for (int i = 0; i < a.Length; i++) if (a[i] == b[i]) s++; return s; }
 
-    public static string Report(GpuDevice dev, Action<string> log, IReadOnlyDictionary<int, Result> cpuCache, bool[]? methods = null)
+    public static string Report(GpuDevice dev, Action<string> log, IReadOnlyDictionary<int, Result> cpuCache, int[]? methods = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("| map | fill / label | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms total (fill / dist / label) | fill / dist / label passes or rounds, jump rounds (exit / root / area) | lakes |");
+        sb.AppendLine("| map | fill / dist / label | heights / W / dist / label / receivers / exits / roots / area / lake stats identical | GPU ms total (fill / dist / label) | fill / dist / label passes or rounds, jump rounds (exit / root / area) | lakes |");
         sb.AppendLine("|---|---|---|---|---|---|");
         foreach (var (lg, cpu) in cpuCache)
-            foreach (bool basins in methods ?? [false])
+            foreach (int method in methods ?? [0])
             {
+                // 0: relaxation everywhere; 1: basins + hooking; 2: basins + hooking + frontier BFS
+                bool basins = method >= 1;
                 int n = 1 << (2 * lg);
-                log($"  depressions {1 << lg}² on {dev.Info.Name}{(basins ? " (basins)" : "")}");
-                using var d = new Depressions(dev) { UseBasins = basins };
+                log($"  depressions {1 << lg}² on {dev.Info.Name}, method {method}");
+                using var d = new Depressions(dev) { UseBasins = basins, UseFrontier = method == 2 };
                 var g = d.RunGpu(lg, 0xF10Au, 8);
                 string Cell(uint[] a, uint[] b) => Same(a, b) == a.Length ? "=" : $"{Same(a, b)}/{a.Length}";
                 string cmp = string.Join(" / ", new[] { Cell(g.HeightBits, cpu.HeightBits), Cell(g.W, cpu.W), Cell(g.Dist, cpu.Dist), Cell(g.Label, cpu.Label),
                     Cell(g.Receiver, cpu.Receiver), Cell(g.Exit, cpu.Exit), Cell(g.Root, cpu.Root), Cell(g.Area, cpu.Area), Cell(g.Stats, cpu.Stats) });
-                string method = basins ? "Borůvka basins / min-hooking" : "tile relaxation / tile relaxation";
-                sb.AppendLine($"| {1 << lg}² | {method} | {cmp} | {g.Us / 1000:F1} ({g.FillUs / 1000:F1} / {g.DistUs / 1000:F1} / {g.LabelUs / 1000:F1}) | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
+                string mname = method switch { 0 => "relaxation / relaxation / relaxation", 1 => "Borůvka / relaxation / hooking", _ => "Borůvka / BFS frontier / hooking" };
+                sb.AppendLine($"| {1 << lg}² | {mname} | {cmp} | {g.Us / 1000:F1} ({g.FillUs / 1000:F1} / {g.DistUs / 1000:F1} / {g.LabelUs / 1000:F1}) | {g.FillPasses} / {g.DistPasses} / {g.LabelPasses}, {g.ExitRounds} / {g.RootRounds} / {g.AccumRounds} | {LakeSummary(cpu, n)} |");
             }
         return sb.ToString();
     }

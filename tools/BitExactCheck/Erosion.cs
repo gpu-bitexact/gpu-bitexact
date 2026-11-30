@@ -49,7 +49,8 @@ public static class Erosion
             if (basins) d.FillBasins(hk, wA, log2W, out _);
             else d.Relax(0, hk, ref wA, ref wB, log2W);
             d.Run([new(T("t_flat_init"), [wA, dA, lab], pcr, g)]);
-            d.Relax(1, wA, ref dA, ref dB, log2W);
+            if (basins) d.DistFrontier(wA, dA, log2W);
+            else d.Relax(1, wA, ref dA, ref dB, log2W);
             d.Run([new(T("t_receiver"), [wA, dA, rcv, exit], pcr, g)]);
             area = d.Accumulate(rcv, n, out _);
             routeUs += d.GpuUs - before;
@@ -144,7 +145,7 @@ public static class Erosion
             var h0 = Depressions.HeightsCpu(lg, 0xF10Au, 8);
             double mean = 0, maxd = 0;
             for (int i = 0; i < n; i++) { double dd = F(c.Heights[i]) - h0[i]; mean += dd; maxd = Math.Max(maxd, Math.Abs(dd)); }
-            sb.AppendLine($"| {1 << lg}² | {(basins ? "Borůvka basins" : "tile relaxation")} | {steps} | {C(g.Heights, c.Heights)} / {C(g.LastArea, c.LastArea)} | {g.Ms:F0} ({g.RouteMs / g.Ms * 100:F0}% routing) | {g.Ms / steps:F1} | {string.Join(",", g.Rounds)} | mean {mean / n:E2}, max {maxd:E2} |");
+            sb.AppendLine($"| {1 << lg}² | {(basins ? "Borůvka + BFS frontier" : "tile relaxation")} | {steps} | {C(g.Heights, c.Heights)} / {C(g.LastArea, c.LastArea)} | {g.Ms:F0} ({g.RouteMs / g.Ms * 100:F0}% routing) | {g.Ms / steps:F1} | {string.Join(",", g.Rounds)} | mean {mean / n:E2}, max {maxd:E2} |");
         }
         return sb.ToString();
     }

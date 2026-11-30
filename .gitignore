@@ -4,3 +4,6 @@ shaders/bin/
 *.user
 .vs/
 examples/**/*.spv
+examples/**/reference.cpp
+examples/**/minimal
+examples/**/minimal.exe

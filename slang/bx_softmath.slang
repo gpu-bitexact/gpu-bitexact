@@ -629,73 +629,48 @@ public float softLog2Rational(float x)
 
 // ---- Round 4: log, log2 and pow by table reduction, no division.
 //
-// x = 2^k * m, m in [1, 2); the top 6 bits of m pick m_i (cell midpoint, but
-// exactly 1 and 2 at the two ends so that log x near 1 has no cancellation).
-// d = m - m_i is exact (Sterbenz) and r = d * c_i with c_i = RN(1/m_i) has a
-// relative error of about 2^-23, small because |r| <= 1/64. Cells with
-// m >= 1.42 use m/2 and k + 1, so the table value log(m_i/2) is small where x
-// is just below a power of two. log(m_i) and log2(m_i) are stored as float
-// pairs (hi, lo). log1p(r) is the degree-5 Taylor polynomial.
-static const uint LOG_M[64] = {
-    0x3F800000u, 0x3F830000u, 0x3F850000u, 0x3F870000u, 0x3F890000u, 0x3F8B0000u, 0x3F8D0000u, 0x3F8F0000u,
-    0x3F910000u, 0x3F930000u, 0x3F950000u, 0x3F970000u, 0x3F990000u, 0x3F9B0000u, 0x3F9D0000u, 0x3F9F0000u,
-    0x3FA10000u, 0x3FA30000u, 0x3FA50000u, 0x3FA70000u, 0x3FA90000u, 0x3FAB0000u, 0x3FAD0000u, 0x3FAF0000u,
-    0x3FB10000u, 0x3FB30000u, 0x3FB50000u, 0x3FB70000u, 0x3FB90000u, 0x3FBB0000u, 0x3FBD0000u, 0x3FBF0000u,
-    0x3FC10000u, 0x3FC30000u, 0x3FC50000u, 0x3FC70000u, 0x3FC90000u, 0x3FCB0000u, 0x3FCD0000u, 0x3FCF0000u,
-    0x3FD10000u, 0x3FD30000u, 0x3FD50000u, 0x3FD70000u, 0x3FD90000u, 0x3FDB0000u, 0x3FDD0000u, 0x3FDF0000u,
-    0x3FE10000u, 0x3FE30000u, 0x3FE50000u, 0x3FE70000u, 0x3FE90000u, 0x3FEB0000u, 0x3FED0000u, 0x3FEF0000u,
-    0x3FF10000u, 0x3FF30000u, 0x3FF50000u, 0x3FF70000u, 0x3FF90000u, 0x3FFB0000u, 0x3FFD0000u, 0x40000000u
-};
-static const uint LOG_C[64] = {
-    0x3F800000u, 0x3F7A232Du, 0x3F76603Eu, 0x3F72B9D6u, 0x3F6F2EB7u, 0x3F6BBDB3u, 0x3F6865ACu, 0x3F652598u,
-    0x3F61FC78u, 0x3F5EE95Cu, 0x3F5BEB62u, 0x3F5901B2u, 0x3F562B81u, 0x3F53680Du, 0x3F50B6A0u, 0x3F4E168Au,
-    0x3F4B8728u, 0x3F4907DAu, 0x3F46980Cu, 0x3F443730u, 0x3F41E4BCu, 0x3F3FA030u, 0x3F3D6910u, 0x3F3B3EE7u,
-    0x3F392144u, 0x3F370FBBu, 0x3F3509E7u, 0x3F330F63u, 0x3F311FD4u, 0x3F2F3ADEu, 0x3F2D602Bu, 0x3F2B8F6Au,
-    0x3F29C84Au, 0x3F280A81u, 0x3F2655C4u, 0x3F24A9CFu, 0x3F23065Eu, 0x3F216B31u, 0x3F1FD80Au, 0x3F1E4CADu,
-    0x3F1CC8E1u, 0x3F1B4C70u, 0x3F19D723u, 0x3F1868C8u, 0x3F17012Eu, 0x3F15A025u, 0x3F144581u, 0x3F12F114u,
-    0x3F11A2B4u, 0x3F105A38u, 0x3F0F177Au, 0x3F0DDA52u, 0x3F0CA29Cu, 0x3F0B7034u, 0x3F0A42F8u, 0x3F091AC7u,
-    0x3F07F781u, 0x3F06D905u, 0x3F05BF37u, 0x3F04A9FAu, 0x3F039930u, 0x3F028CC0u, 0x3F01848Eu, 0x3F000000u
-};
-static const uint LOG_TH[64] = {
-    0x00000000u, 0x3CBDC8D8u, 0x3D1CF43Eu, 0x3D5A16ECu, 0x3D8B29B7u, 0x3DA8D83Au, 0x3DC61A2Fu, 0x3DE2F2A4u,
-    0x3DFF648Au, 0x3E0DB957u, 0x3E1B8FE1u, 0x3E29372Fu, 0x3E36B07Fu, 0x3E43FD03u, 0x3E511DE1u, 0x3E5E1434u,
-    0x3E6AE10Bu, 0x3E77856Eu, 0x3E82012Du, 0x3E882C60u, 0x3E8E44C6u, 0x3E944AD1u, 0x3E9A3EEDu, 0x3EA02184u,
-    0x3EA5F2FDu, 0x3EABB3B9u, 0x3EB16418u, 0xBEABDFBBu, 0xBEA64F05u, 0xBEA0CDA1u, 0xBE9B5B3Cu, 0xBE95F784u,
-    0xBE90A22Bu, 0xBE8B5AE6u, 0xBE86216Bu, 0xBE80F573u, 0xBE77AD6Fu, 0xBE6D89EEu, 0xBE637FDEu, 0xBE598EC3u,
-    0xBE4FB620u, 0xBE45F57Fu, 0xBE3C4C6Cu, 0xBE32BA76u, 0xBE293F2Fu, 0xBE1FDA2Du, 0xBE168B08u, 0xBE0D515Cu,
-    0xBE042CC6u, 0xBDF639CCu, 0xBDE442C0u, 0xBDD273B2u, 0xBDC0CBF1u, 0xBDAF4AD2u, 0xBD9DEFADu, 0xBD8CB9DFu,
-    0xBD77518Eu, 0xBD557797u, 0xBD33E4A8u, 0xBD129799u, 0xBCE31E97u, 0xBCA19549u, 0xBC412245u, 0x00000000u
-};
-static const uint LOG_TL[64] = {
-    0x00000000u, 0x2FFAB623u, 0xB0402854u, 0xB0EE68E4u, 0x316A37AEu, 0xAF79E7C1u, 0xB11CE64Eu, 0x3175BC74u,
-    0xB1624154u, 0xB1AD0986u, 0x2E747BA0u, 0x30E86D0Eu, 0x31633A44u, 0x31241922u, 0xAE6A54E8u, 0xB1BD2733u,
-    0x31B4FBB9u, 0x31BDC593u, 0xB234B2FCu, 0xB1CA36A5u, 0x30B4CCFEu, 0xB2421796u, 0xB1ACF055u, 0x31D0D4FCu,
-    0xB2288876u, 0xB20BAA59u, 0xB2546387u, 0x324372E0u, 0x30F469E2u, 0xB1757A32u, 0x32141EEFu, 0x3148DB2Bu,
-    0xB250EB8Du, 0xB23ACFB7u, 0xB1EC2C5Cu, 0x321D9397u, 0xB11B9FFDu, 0x31F2B76Cu, 0xB15E01EEu, 0x318A431Cu,
-    0xB16112CCu, 0xB1B38FE9u, 0xB128898Eu, 0x3039F663u, 0xB11436B2u, 0xB133251Au, 0xB1C86814u, 0x306E046Bu,
-    0x31A61C60u, 0xB0428448u, 0xAFDE2592u, 0xAF31BC38u, 0xB1740E3Fu, 0xB159791Du, 0xB0FA3DCCu, 0x316B9AAAu,
-    0xAC570F80u, 0x30F04EF0u, 0x30D2B44Au, 0xB0F8D184u, 0xB0414AAFu, 0xAFB30198u, 0xAEE228AAu, 0x00000000u
-};
-static const uint LOG2_TH[64] = {
-    0x00000000u, 0x3D08E68Fu, 0x3D626FD6u, 0x3D9D517Fu, 0x3DC8C50Bu, 0x3DF39761u, 0x3E0EE68Du, 0x3E23B550u,
-    0x3E383A17u, 0x3E4C76E8u, 0x3E606DB6u, 0x3E74205Fu, 0x3E83C857u, 0x3E8D602Eu, 0x3E96D888u, 0x3EA03232u,
-    0x3EA96DF0u, 0x3EB28C7Fu, 0x3EBB8E96u, 0x3EC474E4u, 0x3ECD4012u, 0x3ED5F0C4u, 0x3EDE8797u, 0x3EE70525u,
-    0x3EEF69FFu, 0x3EF7B6B4u, 0x3EFFEBCDu, 0xBEF7F631u, 0xBEEFEEC5u, 0xBEE7FD73u, 0xBEE021C3u, 0xBED85B40u,
-    0xBED0A979u, 0xBEC90C00u, 0xBEC1826Du, 0xBEBA0C56u, 0xBEB2A95Au, 0xBEAB5917u, 0xBEA41B2Fu, 0xBE9CEF47u,
-    0xBE95D506u, 0xBE8ECC16u, 0xBE87D424u, 0xBE80ECDEu, 0xBE742BEAu, 0xBE669E39u, 0xBE593012u, 0xBE4BE0E6u,
-    0xBE3EB025u, 0xBE319D46u, 0xBE24A7C3u, 0xBE17CF19u, 0xBE0B12CAu, 0xBDFCE4AFu, 0xBDE3DA94u, 0xBDCB0658u,
-    0xBDB26713u, 0xBD99FBE7u, 0xBD81C3F8u, 0xBD537CE2u, 0xBD23D504u, 0xBCE91D7Eu, 0xBC8B510Fu, 0x00000000u
-};
-static const uint LOG2_TL[64] = {
-    0x00000000u, 0xB0AECCBFu, 0xB05EAA94u, 0xB036038Fu, 0x31646336u, 0xB16805A5u, 0xB18AAD48u, 0xB14F8116u,
-    0xB1B10FD8u, 0x316FCE1Cu, 0x31DD94DFu, 0x3169CD4Au, 0xB189F9FFu, 0xB256E0F9u, 0xB16C9954u, 0xB19C9F77u,
-    0xB16CDA53u, 0x318CEF75u, 0xB1B02098u, 0xB251F4DEu, 0xB1DC3B9Au, 0xB1D01C17u, 0x321E7903u, 0xB25C5A78u,
-    0xB23BDC9Bu, 0xB24D71DEu, 0xB1AF800Du, 0x319FDC0Fu, 0x3129E475u, 0xB08D6896u, 0x31C3A04Au, 0x3230B97Fu,
-    0x323D67E5u, 0xB2124DD4u, 0x3273EE03u, 0xB26BBF19u, 0xB2198627u, 0xB1D6AF1Du, 0xB1D2BAF3u, 0xB0AACFB8u,
-    0xB152F87Bu, 0xB21D5270u, 0xAF8966A2u, 0x3141678Bu, 0x30B27B26u, 0x31D2CEEFu, 0xB197D534u, 0x31EC3814u,
-    0x3193044Bu, 0x2FBC831Fu, 0xB0EE37CDu, 0xB1D5BFDDu, 0x31E79259u, 0x3078BBA7u, 0xB1370F1Cu, 0x30CA8907u,
-    0xB1406715u, 0x2FF59853u, 0x3086AF2Cu, 0x308822CEu, 0x30CA88FBu, 0xAF92273Fu, 0xAF028291u, 0x00000000u
-};
+// x = 2^k * m, m in [1, 2); the top 4 bits of m pick m_i (cell midpoint, but
+// exactly 1 and 2 in the two end cells so that log x near 1 has no
+// cancellation). d = m - m_i is exact (Sterbenz) and r = d * c_i with
+// c_i = RN(1/m_i) has a relative error of about 2^-23; |r| <= 1/16. Cells
+// with m >= 1.4375 use m/2 and k + 1, so the table value log(m_i/2) is small
+// where x is just below a power of two. log(m_i) and log2(m_i) are float pairs
+// (hi, lo). log1p(r) is the degree-8 Taylor polynomial (truncation below
+// 2^-35 relative).
+
+// One of 16 constants by the low 4 bits of i: a tree of 15 selects, or with
+// -DBX_LOG_ARRAY a 16-entry array. The value is the same either way; only the
+// speed differs (NVIDIA keeps the array in per-thread memory, AMD's compiler
+// does better with the array).
+uint pick16(uint i, uint a0, uint a1, uint a2, uint a3, uint a4, uint a5, uint a6, uint a7,
+            uint a8, uint a9, uint a10, uint a11, uint a12, uint a13, uint a14, uint a15)
+{
+#ifdef BX_LOG_ARRAY
+    uint t[16] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15 };
+    return t[i & 15u];
+#else
+    bool b0 = (i & 1u) != 0u, b1 = (i & 2u) != 0u, b2 = (i & 4u) != 0u, b3 = (i & 8u) != 0u;
+    uint q0 = b1 ? (b0 ? a3 : a2) : (b0 ? a1 : a0);
+    uint q1 = b1 ? (b0 ? a7 : a6) : (b0 ? a5 : a4);
+    uint q2 = b1 ? (b0 ? a11 : a10) : (b0 ? a9 : a8);
+    uint q3 = b1 ? (b0 ? a15 : a14) : (b0 ? a13 : a12);
+    return b3 ? (b2 ? q3 : q2) : (b2 ? q1 : q0);
+#endif
+}
+
+// 16 entries each, as select trees (no array: drivers keep dynamically
+// indexed arrays in per-thread memory). Generated by a script from
+// RN(1/m_i), log(m_i) and log2(m_i) split into float (hi, lo) pairs; m_i =
+// cell midpoint, exactly 1 and 2 in the end cells; cells i >= 7 hold the
+// values for m_i / 2.
+uint logC(uint i) { return pick16(i, 0x3F800000u, 0x3F6A0EA1u, 0x3F5D67C9u, 0x3F520D21u, 0x3F47CE0Cu, 0x3F3E82FAu, 0x3F360B61u, 0x3F2E4C41u, 0x3F272F05u, 0x3F20A0A1u, 0x3F1A90E8u, 0x3F14F209u, 0x3F0FB824u, 0x3F0AD8F3u, 0x3F064B8Au, 0x3F000000u); }
+uint logTH(uint i) { return pick16(i, 0x00000000u, 0x3DB78694u, 0x3E14AA98u, 0x3E4A92D5u, 0x3E7DC8C3u, 0x3E974716u, 0x3EAE8DEEu, 0xBE9E1294u, 0xBE88BC74u, 0xBE6881C0u, 0xBE411E0Bu, 0xBE1B2FE6u, 0xBDED393Bu, 0xBDA6988Bu, 0xBD44A551u, 0x00000000u); }
+uint logTL(uint i) { return pick16(i, 0x00000000u, 0x312E56B5u, 0xB17C015Cu, 0xB0C2EA53u, 0x31D5E3E3u, 0xB1A3DC5Au, 0xB027F636u, 0x320CCCE8u, 0xB109F91Fu, 0x31D9AA18u, 0xB12A3478u, 0x31FEA6FFu, 0xB06111A8u, 0x3037E055u, 0x30B604CCu, 0x00000000u); }
+uint log2TH(uint i) { return pick16(i, 0x00000000u, 0x3E0462C4u, 0x3E567AF1u, 0x3E92203Du, 0x3EB7110Eu, 0x3EDA3F60u, 0x3EFBD42Bu, 0xBEE40CEEu, 0xBEC544C0u, 0xBEA7B7DEu, 0xBE8B4E03u, 0xBE5FE33Du, 0xBE2B1EE1u, 0xBDF058D7u, 0xBD8DD995u, 0x00000000u); }
+uint log2TL(uint i) { return pick16(i, 0x00000000u, 0x31CDA79Eu, 0x31DB4EC9u, 0x3230E074u, 0x3259D0CEu, 0xB20C77D6u, 0x320CB06Du, 0xB13517F9u, 0xB22BFBD3u, 0x325313A6u, 0x3249C0EAu, 0xB17FFE9Au, 0xB19FFACBu, 0xB10F2FD5u, 0xB0C00A94u, 0x00000000u); }
+
+// m_i: 1 in cell 0, 2 in cell 15, else 1 + (2i + 1) / 32.
+uint logM(uint i) { return i == 0u ? 0x3F800000u : i == 15u ? 0x40000000u : 0x3F800000u | ((2u * i + 1u) << 18u); }
 
 // r and p with log1p(r) ~ r + p, the index i, and the exponent k.
 void logTable(uint a, out float r, out float p, out uint i, out float k)
@@ -704,11 +679,12 @@ void logTable(uint a, out float r, out float p, out uint i, out float k)
     int e;
     unpackNormalized(a, m, e);
     uint f = m & MANT_MASK;
-    i = f >> 17u;
-    float d = asfloat(0x3F800000u | f) - asfloat(LOG_M[i]);   // exact
-    r = d * asfloat(LOG_C[i]);
-    p = (r * r) * (-0.5f + r * (asfloat(0x3EAAAAABu) + r * (-0.25f + r * asfloat(0x3E4CCCCDu))));
-    k = float(e + (i >= 27u ? 1 : 0));
+    i = f >> 19u;
+    float d = asfloat(0x3F800000u | f) - asfloat(logM(i));   // exact
+    r = d * asfloat(logC(i));
+    p = (r * r) * (-0.5f + r * (asfloat(0x3EAAAAABu) + r * (-0.25f + r * (asfloat(0x3E4CCCCDu)
+        + r * (asfloat(0xBE2AAAABu) + r * (asfloat(0x3E124925u) + r * -0.125f))))));
+    k = float(e + (i >= 7u ? 1 : 0));
 }
 
 public float softLog(float x)
@@ -719,10 +695,10 @@ public float softLog(float x)
     float r, p, k;
     uint i;
     logTable(asuint(x), r, p, i, k);
-    float small = ((k * asfloat(0x3717F7D1u) + asfloat(LOG_TL[i])) + p) + r;
+    float small = ((k * asfloat(0x3717F7D1u) + asfloat(logTL(i))) + p) + r;
     // k * ln2_hi is exact; Fast2Sum with it and log(m_i)_hi (|k ln2| >= |T| or k = 0)
     // so that only the last addition rounds a large value.
-    float big = k * asfloat(0x3F317180u), th = asfloat(LOG_TH[i]);
+    float big = k * asfloat(0x3F317180u), th = asfloat(logTH(i));
     float hi = big + th;
     return hi + (((big - hi) + th) + small);
 }
@@ -735,9 +711,31 @@ public float softLog2(float x)
     float r, p, k;
     uint i;
     logTable(asuint(x), r, p, i, k);
-    float th = asfloat(LOG2_TH[i]);
-    float hi = k + th;
-    return hi + (((k - hi) + th) + (asfloat(LOG2_TL[i]) + (r + p) * asfloat(0x3FB8AA3Bu)));
+    float H, L;
+    log2DF(r, p, i, k, H, L);
+    return H;
+}
+
+// log2 of the reduced argument as a double-float H + L, |L| <= ulp(H) / 2:
+// k + log2(m_i) + log2(e) * log1p(r), with log2(e) as a float pair and the
+// main product r * log2(e)_hi split exactly (Dekker), summed with Fast2Sum /
+// TwoSum so that only the last rounding is large.
+void log2DF(float r, float p, uint i, float k, out float H, out float L)
+{
+    float th = asfloat(log2TH(i));
+    float hi1 = k + th;
+    float e1 = (k - hi1) + th;                          // exact: |k| >= |th| or k = 0
+    const float L2E = asfloat(0x3FB8AA3Bu), L2E_LO = asfloat(0x32A57060u);
+    const float L2E_H = asfloat(0x3FB8A000u), L2E_L = asfloat(0x39A3B000u);   // L2E = L2E_H + L2E_L, 12-bit halves
+    float t = r * L2E;
+    float u = 4097.0f * r, rh = u - (u - r), rl = r - rh;
+    float te = ((rh * L2E_H - t) + rh * L2E_L + rl * L2E_H) + rl * L2E_L;   // r * L2E = t + te exactly
+    float s = hi1 + t;                                  // TwoSum
+    float bb = s - hi1;
+    float e2 = (hi1 - (s - bb)) + (t - bb);
+    float lo = e2 + (e1 + (asfloat(log2TL(i)) + (te + (r * L2E_LO + p * L2E))));
+    H = s + lo;
+    L = (s - H) + lo;                                   // Fast2Sum: |s| >= |lo|
 }
 
 // 2^(hi + lo) for |hi| < 200, |lo| small; below 2^-126 -> +0, overflow -> inf.
@@ -764,9 +762,8 @@ uint powCore(uint ax, float y)
     float r, p, k;
     uint i;
     logTable(ax, r, p, i, k);
-    float th = asfloat(LOG2_TH[i]);
-    float lhi = k + th;
-    float llo = ((k - lhi) + th) + (asfloat(LOG2_TL[i]) + (r + p) * asfloat(0x3FB8AA3Bu)); // Fast2Sum: |k| >= |th| or k = 0
+    float lhi, llo;
+    log2DF(r, p, i, k, lhi, llo);
     float P = y * lhi;
     if (!(abs(P) < 200.0f))
         return ((asuint(P) & SIGN_BIT) != 0u) ? 0u : EXP_INF;

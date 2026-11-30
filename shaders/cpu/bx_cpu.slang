@@ -74,7 +74,7 @@ export __extern_cpp int bx_run_at(int kernel, uint4* inp, uint4* outp, int n, ui
 }
 
 // ---- terrain pipeline on the CPU: the same per-cell operators as the GPU
-// tiles (shaders/lib/bx_terrain.slang), run as in-place sweeps over rows
+// tiles (slang/bx_terrain.slang), run as in-place sweeps over rows
 // row0..row1-1 of a 2^log2W square map. A different schedule than the GPU's,
 // but the same unique fixed point. The caller runs bands of rows on several
 // threads such that no two concurrent bands are adjacent.

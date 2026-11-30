@@ -117,7 +117,7 @@ public static class Runner
         ("b_sin_hw", 64), ("b_sin_soft", 64), ("b_exp2_hw", 64), ("b_exp2_soft", 64),
         ("b_div_fast", 64), ("b_div_normal", 64), ("b_div_rcp", 64), ("b_div_dekker", 64), ("b_det_div", 64), ("b_det_rcp", 64),
         ("b_det_sqrt", 64), ("b_rsqrt_hw", 64), ("b_det_rsqrt", 64), ("b_log_rat", 64), ("b_pow_rat", 64), ("b_sqrt_fast", 64), ("b_exp_hw", 64), ("b_exp_soft", 64), ("b_log_hw", 64), ("b_log_soft", 64),
-        ("b_atan2_hw", 64), ("b_atan2_soft", 64), ("b_pow_hw", 64), ("b_pow_soft", 64),
+        ("b_atan2_hw", 64), ("b_atan2_soft", 64), ("b_pow_hw", 64), ("b_pow_soft", 64), ("b_powv_hw", 64), ("b_powv_soft", 64), ("b_powv_rat", 64),
     ];
 
     /// <summary>

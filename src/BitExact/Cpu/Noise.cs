@@ -3,7 +3,7 @@ using static BitExact.Cpu.Hash;
 namespace BitExact.Cpu;
 
 /// <summary>
-/// C# mirror of shaders/lib/bx_noise.slang. Same expressions, same order.
+/// C# mirror of slang/bx_noise.slang. Same expressions, same order.
 /// RyuJIT on x64 evaluates float arithmetic in binary32 with SSE scalar
 /// instructions and does not contract a*b+c into an FMA on its own
 /// (see RULES.md, "CPU reference"), so these are exact mirrors.

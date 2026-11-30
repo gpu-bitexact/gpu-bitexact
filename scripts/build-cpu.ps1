@@ -27,10 +27,11 @@ $env:TMP = $work; $env:TEMP = $work
 
 $src = Join-Path $root 'shaders/cpu/bx_cpu.slang'
 $lib = Join-Path $root 'shaders/lib'
+$slib = Join-Path $root 'slang'
 Push-Location $work
 try {
     Remove-Item -ErrorAction SilentlyContinue bx-*.*
-    & $Slangc $src -I $lib -target sharedlib -fp-mode precise -O2 -dump-intermediates -dump-intermediate-prefix bx- -o (Join-Path $out 'bx_cpu.msvc.dll') 2>&1 |
+    & $Slangc $src -I $slib -I $lib -target sharedlib -fp-mode precise -O2 -dump-intermediates -dump-intermediate-prefix bx- -o (Join-Path $out 'bx_cpu.msvc.dll') 2>&1 |
         Where-Object { $_ -notmatch 'C5051|C4819' }
     if ($LASTEXITCODE -ne 0) { throw 'slangc sharedlib build failed' }
     $cpp = Get-ChildItem bx-*.cpp | Select-Object -First 1

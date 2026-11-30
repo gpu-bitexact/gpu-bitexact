@@ -149,7 +149,7 @@ void DepressionsCmd()
             using var dev = ctx.Open(i, basins ? new DeviceOptions(Int64Atomics: true) : null);
             Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
             Out();
-            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [false, true] : [false]));
+            Out(Depressions.Report(dev, Console.WriteLine, cache, basins ? [0, 1, 2] : [0]));
         }
     }
 }
@@ -465,7 +465,7 @@ void Bench()
             using var dev = ctx.Open(i);
             // Size the grid so a dispatch is long enough to time reliably.
             uint elements = dev.Info.DeviceType switch { "discrete" => 1u << 22, "cpu" => 1u << 16, _ => 1u << 20 };
-            var modules = Shaders.Variants.Where(v => Shaders.Supported(dev.Info, v))
+            var modules = (opts.TryGetValue("variants", out var vl) ? vl.Split(',') : Shaders.Variants).Where(v => Shaders.Supported(dev.Info, v))
                 .Select(v => (v, dev.LoadModule(Shaders.Load(v)))).ToList();
             Console.WriteLine($"bench: API {Vk.VersionString(api)}, {dev.Info.Short}, {elements} threads");
             res.AddRange(Runner.Bench(Vk.VersionString(api), dev, modules, elements, reps, rounds));
@@ -516,7 +516,7 @@ void Exhaustive()
     {
         using var dev = ctx.Open(i);
         Console.WriteLine($"exhaustive: {dev.Info.Short}");
-        ulong module = dev.LoadModule(Shaders.Load("precise"));
+        ulong module = dev.LoadModule(Shaders.Load(opts.GetValueOrDefault("variant", "precise")));
         if (sets.Contains("unary"))
             Out($"- {dev.Info.Name} (API {Vk.VersionString(apis[^1])}): " + Runner.Exhaustive(dev, module, Console.WriteLine));
         if (sets.Contains("fast"))

@@ -1,8 +1,8 @@
 // The device self-test kernel alone, for tools/SelfTest and for applications
 // that want to check a device before trusting it (see DeviceProbe.cs).
-// Build: scripts/build-shaders.ps1 (or: slangc selftest.slang -I lib -target spirv
-// -fvk-use-entrypoint-name -fp-mode precise -o selftest.precise.spv).
-import bx_kernels;
+// Build: scripts/build-shaders.ps1 (or: slangc selftest.slang -I ../slang -target spirv
+// -fvk-use-entrypoint-name -fp-mode precise -DBX_AUDIT -o selftest.precise.spv).
+import bx_probe;
 
 struct Params
 {

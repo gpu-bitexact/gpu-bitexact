@@ -17,7 +17,7 @@
 //             cell index.
 //  * area   : drainage area, A(c) = 1 + sum of A over the cells draining to c.
 //
-// The per-cell updates are in shaders/lib/bx_terrain.slang (shared with the
+// The per-cell updates are in slang/bx_terrain.slang (shared with the
 // Slang CPU build); this file only schedules them in 32 x 32 tiles.
 // Host side and CPU reference (priority-flood and breadth-first search, i.e.
 // different algorithms): tools/BitExactCheck/Depressions.cs, Chunks.cs,

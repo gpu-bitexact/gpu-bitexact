@@ -1,7 +1,7 @@
 namespace BitExact.Cpu;
 
 /// <summary>
-/// C# mirror of shaders/lib/bx_hash.slang. Integer only; C# uint arithmetic
+/// C# mirror of slang/bx_hash.slang. Integer only; C# uint arithmetic
 /// wraps modulo 2^32 (the project does not enable checked arithmetic).
 /// </summary>
 public static class Hash

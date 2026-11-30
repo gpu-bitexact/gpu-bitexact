@@ -1,7 +1,7 @@
 namespace BitExact.Cpu;
 
 /// <summary>
-/// C# mirror of shaders/lib/bx_detmath.slang (the "det" tier): the same
+/// C# mirror of slang/bx_detmath.slang (the "det" tier): the same
 /// operations in the same order. Requires a runtime that does not contract
 /// a*b+c (RyuJIT does not).
 /// </summary>
