@@ -59,8 +59,8 @@ public static class SpillTree
         if (!gpuDriven) return RunGpu(dev, log2W, out aOfBasin, out gpuMs);
         int w = 1 << log2W, n = w * w, N = n + 1;
         using var d = new Depressions(dev) { UseBasins = true };
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
         var pc = new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W);
         var h = d.Temp(n); var hk = d.Temp(n); var W = d.Temp(n);
         var bsCopy = d.Temp(2L * N); var mst = d.Temp(4L + 2L * N);
@@ -99,8 +99,8 @@ public static class SpillTree
     {
         int w = 1 << log2W, n = w * w, N = n + 1;
         using var d = new Depressions(dev) { UseBasins = true };
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
         var pc = new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W);
         var h = d.Temp(n); var hk = d.Temp(n); var W = d.Temp(n);
         d.Run([new(dev.Pipeline(prim, "f_height"), [h], pc, Groups(n)), new(dev.Pipeline(terr, "t_init"), [h, hk, W], pc, Groups(n))]);

@@ -33,6 +33,7 @@ bool validation = opts.ContainsKey("validation");
 uint[] apis = opts.GetValueOrDefault("api", "1.3,1.4").Split(',')
     .Select(s => s.Trim().Split('.')).Select(p => Vk.MakeVersion(uint.Parse(p[0]), uint.Parse(p[1]))).ToArray();
 int? onlyDevice = opts.TryGetValue("device", out var ds) ? int.Parse(ds) : null;
+if (opts.TryGetValue("pipeline-variant", out var pv)) Shaders.Pipeline = pv;
 int repeats = int.Parse(opts.GetValueOrDefault("repeats", "50"));
 
 // Extra Vulkan drivers for this process only (e.g. a software implementation
@@ -100,6 +101,29 @@ switch (cmd)
     case "cppfixture": CppFixture(); break;
     case "basinlib": BasinLibCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
+    case "madtie": MadTieCmd(); break;
+    case "isa":
+        {
+            // --modules kernels,terrain  --variants precise,precise-dp  --disasm <dir>
+            Out("## Driver ISA: float multiply-add instructions per entry point (VK_AMD_shader_info)");
+            Out();
+            using var ctx = new VkContext(apis[^1], validation);
+            foreach (int i in DeviceIndices(ctx))
+            {
+                if (!ctx.Devices[i].Extensions.Contains("VK_AMD_shader_info")) continue;
+                using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true, ShaderInfo: true));
+                Out($"### {dev.Info.Name}");
+                Out();
+                if (opts.TryGetValue("spv", out var spvFiles))
+                {
+                    Out(IsaScan.RunFiles(dev, spvFiles.Split(','), opts.GetValueOrDefault("disasm"), Console.WriteLine));
+                    continue;
+                }
+                Out(IsaScan.Run(dev, opts.GetValueOrDefault("modules", "kernels,primitives,terrain,basins,selftest,madtie").Split(','),
+                    opts.GetValueOrDefault("variants", "precise,precise-dp").Split(','), opts.GetValueOrDefault("disasm"), Console.WriteLine));
+            }
+            break;
+        }
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;
@@ -455,6 +479,27 @@ void FmaProbe()
         Out($"- {info.Name}, 64-step division chains: " + string.Join(", ", res.Select(r => $"{r.Kernel} {r.MedianUs:F1} µs (×{r.MedianUs / hw:F2})")));
     }
     Out();
+}
+
+void MadTieCmd()
+{
+    // --threads 65536  --disasm <dir> (driver ISA through VK_AMD_shader_info, where available)
+    Out("## Multiply-add ties in large kernels (shaders/madtie.slang)");
+    Out();
+    uint threads = uint.Parse(opts.GetValueOrDefault("threads", "65536"));
+    string? disasmDir = opts.GetValueOrDefault("disasm");
+    foreach (uint api in apis)
+    {
+        using var ctx = new VkContext(api, validation);
+        foreach (int i in DeviceIndices(ctx))
+        {
+            using var dev = ctx.Open(i, new DeviceOptions(ShaderInfo: disasmDir is not null));
+            Out($"### {dev.Info.Name}, API {Vk.VersionString(api)}");
+            Out();
+            Out(MadTie.Report(dev, Console.WriteLine, threads, disasmDir is not null,
+                disasmDir is null ? null : Path.Combine(disasmDir, new string(dev.Info.Name.Where(char.IsLetterOrDigit).ToArray()))));
+        }
+    }
 }
 
 void SlangCpu()

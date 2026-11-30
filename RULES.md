@@ -107,6 +107,39 @@ without NoContraction "a + b - a may be implemented as b", and that with it
   - Self-test v3, which ships RTE, passes on both LLPC devices (880M
     25.12.1, RX 9070 XT 26.11.2); its no-float-controls control still fails
     the same entry (§12).
+- **Also declare `DenormPreserve 32` where the device reports
+  `shaderDenormPreserveFloat32`.** Patch it in at load time:
+  `SpirvPatch.ForDevice(spirv, device.Info)` (or `AddDenormPreserve`), as
+  `DeviceProbe`, both examples and the C++ self-test do. Never declare it on
+  a device that does not report it: NVIDIA and lavapipe do not.
+  - Why [measured, application kernel, AMD integrated RDNA2, 26.11.2,
+    proprietary shader compiler]: a large per-point kernel of an application
+    passed the audit and the self-test, yet differed from the CPU in 43% of
+    its points, by a few ulps.
+    - Every float add, sub and mul carried NoContraction. Flushing
+      subnormals on the CPU changed no bit, and RTE was declared.
+    - The values equal "integer minus product" with an exact tie not
+      rounded to even.
+    - The same expression in a small kernel matched for 20,000 inputs, and
+      adding outputs changed which steps failed: it depends on the shape of
+      the whole kernel.
+    - With DenormPreserve 32 declared as well, every point matched.
+  - [measured] What the declaration does to this repository's kernels on the
+    same AMD driver (`results/2026-11-30-round10-denorm-preserve.md`):
+    - No bit changes in any exact test, nor in the depression and erosion
+      pipelines (with sediment, host- and GPU-driven, 1024² and 4096²).
+    - Results move toward the CPU where the library already calls them
+      device-dependent (§5). Subnormal operands are kept and hardware `a/b`
+      becomes correctly rounded.
+    - Cost: hardware `a/b` 2.8× slower, and the software divisions that use
+      it as an estimate (softDivFast, softDivNormal, softDivRcp) 17–20%
+      slower. Everything else is level, softDivDet included. The same
+      pattern NVIDIA showed under RTE (above).
+  - The mechanism is not yet located; round 10 in REPORT.md tracks it. A
+    small kernel built to reproduce it here did not: the driver kept the
+    multiply and the subtract separate.
+  - The audit does not require DenormPreserve, because whether it may be
+    declared depends on the device.
 - Do **not** compile through slangc's GLSL back end
   (`-emit-spirv-via-glsl`). Even with `-fp-mode precise` its SPIR-V carries
   no NoContraction at all: 0 decorations, against 661 in the direct build

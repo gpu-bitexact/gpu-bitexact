@@ -121,6 +121,34 @@ static bool makeBuffer(Gpu& g, int k, VkDeviceSize size)
     return true;
 }
 
+// RULES.md §2: on a device that reports shaderDenormPreserveFloat32, also
+// declare DenormPreserve 32 (capability 4464, execution mode 4459) on every
+// entry point. The module already declares RoundingModeRTE, so it has the
+// float-controls extension or is SPIR-V 1.4+.
+static std::vector<uint32_t> addDenormPreserve(const std::vector<uint32_t>& w)
+{
+    size_t lastCap = 0, lastMode = 0;
+    std::vector<uint32_t> entries;
+    for (size_t i = 5; i < w.size();)
+    {
+        uint32_t op = w[i] & 0xFFFFu, len = w[i] >> 16;
+        if (len == 0 || i + len > w.size()) return w;
+        if (op == 17) lastCap = i + len;
+        if (op == 15) { entries.push_back(w[i + 2]); lastMode = i + len; }
+        if (op == 16 || op == 331) lastMode = i + len;
+        i += len;
+    }
+    std::vector<uint32_t> out;
+    for (size_t i = 0; i <= w.size(); i++)
+    {
+        if (i == lastCap) out.insert(out.end(), { (2u << 16) | 17u, 4464u });
+        if (i == lastMode)
+            for (uint32_t e : entries) out.insert(out.end(), { (4u << 16) | 16u, e, 4459u, 32u });
+        if (i < w.size()) out.push_back(w[i]);
+    }
+    return out;
+}
+
 static bool setup(Gpu& g, VkPhysicalDevice pd, const std::vector<uint32_t>& spirv)
 {
     uint32_t nq = 0;
@@ -282,7 +310,7 @@ int main(int argc, char** argv)
         vkGetPhysicalDeviceProperties2(pds[d], &p2);
         if (!p12.shaderRoundingModeRTEFloat32) { std::printf("%s: no shaderRoundingModeRTEFloat32 -> do not use for shared results\n", props.deviceName); continue; }
         Gpu g;
-        if (!setup(g, pds[d], spirv)) { std::printf("%s: setup failed\n", props.deviceName); destroy(g); continue; }
+        if (!setup(g, pds[d], p12.shaderDenormPreserveFloat32 ? addDenormPreserve(spirv) : spirv)) { std::printf("%s: setup failed\n", props.deviceName); destroy(g); continue; }
         // 1. Self-test: the probe table, compared with the CPU word for word.
         std::memcpy(g.map[0], in.data(), in.size() * 4);
         run(g, g.probe, Params{ 64, 0, 0, 0 }, 1);

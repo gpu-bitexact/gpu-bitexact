@@ -47,7 +47,7 @@ public static class Chunks
         int ct = chunkSide / TS, cps = w / chunkSide;
         var order = Order(cps, orderKind);
         using var d = new Depressions(dev);
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
         ulong T(string e) => dev.Pipeline(terr, e);
         var ctl = d.Temp(8, MemoryKind.Upload);
         int dispatches = 0, submits = 0;

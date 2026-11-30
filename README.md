@@ -121,6 +121,23 @@ The exit code is 0 if at least one hardware device passed. Options:
 - [`tools/SelfTestCpp`](tools/SelfTestCpp) is the same self-test as one static C++
   executable, for machines without .NET. Its summary has the same fields.
 
+> [!WARNING]
+> **What a pass does and does not show.** The probe runs 64 fixed inputs
+> through a few kernels: FMA detectors, fBm far from the origin, the software
+> math, integer helpers. A pass shows that this driver compiles *those
+> kernels* to the CPU's bits. It does not show that every kernel will be
+> compiled the same way. A driver's code generation depends on the shape of
+> the whole kernel: in round 10 an application kernel on AMD differed from
+> the CPU in 43% of its points, while the probe passed and the same
+> expression in a small kernel matched (REPORT, round 10).
+>
+> Whoever generates shared data (world generation, simulation state) should
+> therefore also compare **their own kernels** with the CPU reference on
+> each device class: scattered sample points across the input range, at
+> start-up or in a test, plus exact ties if the inputs can produce them.
+> Treat the self-test as a filter for devices that are known to be wrong,
+> not as a proof that a device is right.
+
 ### Use the library
 
 1. **Copy** [`slang/`](slang) into your shader tree, or add this repository as

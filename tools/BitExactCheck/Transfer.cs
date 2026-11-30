@@ -581,8 +581,8 @@ public static unsafe class Transfer
         int w = 1 << log2W, n = w * w;
         var m = Types(dev);
         using var d = new Depressions(dev) { UseBasins = true };
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
         var pc = new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W);
         var h = d.Temp(n); var hk = d.Temp(n); var W = d.Temp(n); var W2 = d.Temp(n);
         var tl = dev.LaneNames.Contains("transfer") ? dev.Lane("transfer") : dev.Lane("main");
@@ -690,7 +690,7 @@ public static unsafe class Transfer
         int w = 1 << log2W, n = w * w;
         var m = Types(dev);
         ulong mod = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "transfer.precise.spv")));
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
         var h = dev.CreateBuffer(4UL * (ulong)n, MemoryKind.DeviceOnly);
         dev.RunSequence([new(dev.Pipeline(prim, "f_height"), [h], new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W), Groups(n))]);
         const int maxQ = 4096;

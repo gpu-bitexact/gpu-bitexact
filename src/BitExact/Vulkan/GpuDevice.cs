@@ -43,7 +43,9 @@ public sealed record DeviceInfo(
 /// reset; buffers are then shared concurrently by all those families
 /// (<see cref="GpuLane"/>). <c>AsyncPriority</c> is the queue priority of the
 /// second main queue and of the async compute queue (the main queue has 1).</remarks>
-public sealed record DeviceOptions(bool Int64Atomics = false, bool ShaderFma = false, bool Lanes = false, float AsyncPriority = 1f);
+/// <param name="ShaderInfo">Enable VK_AMD_shader_info if the device has it, so that
+/// <see cref="GpuDevice.Disassembly"/> can return the driver's ISA for a pipeline.</param>
+public sealed record DeviceOptions(bool Int64Atomics = false, bool ShaderFma = false, bool Lanes = false, float AsyncPriority = 1f, bool ShaderInfo = false);
 
 /// <summary>
 /// One Vulkan instance created with a chosen apiVersion. The apiVersion passed
@@ -338,8 +340,14 @@ public sealed unsafe partial class GpuDevice : IDisposable
         byte* ffma = stackalloc byte[64];
         new Span<byte>(f2, 512).Clear(); new Span<byte>(f12, 512).Clear(); new Span<byte>(ffma, 64).Clear();
         nint fmaName = Marshal.StringToHGlobalAnsi("VK_KHR_shader_fma");
-        nint* extNames = stackalloc nint[1];
-        extNames[0] = fmaName;
+        nint infoName = Marshal.StringToHGlobalAnsi("VK_AMD_shader_info");
+        nint* extNames = stackalloc nint[2];
+        uint extCount = 0;
+        if (options.ShaderFma) extNames[extCount++] = fmaName;
+        _hasShaderInfo = options.ShaderInfo && info.Extensions.Contains("VK_AMD_shader_info");
+        if (_hasShaderInfo) extNames[extCount++] = infoName;
+        dci.enabledExtensionCount = extCount;
+        dci.ppEnabledExtensionNames = (nint)extNames;
         if (options.Int64Atomics || options.ShaderFma || options.Lanes)
         {
             *(uint*)f2 = ST_PHYSICAL_DEVICE_FEATURES_2; *(nint*)(f2 + 8) = (nint)f12;
@@ -359,14 +367,12 @@ public sealed unsafe partial class GpuDevice : IDisposable
                 *(nint*)(f12 + 8) = (nint)ffma;
                 *(uint*)ffma = ST_PHYSICAL_DEVICE_SHADER_FMA_FEATURES_KHR;
                 *(uint*)(ffma + 20) = 1;                 // shaderFmaFloat32
-                dci.enabledExtensionCount = 1;
-                dci.ppEnabledExtensionNames = (nint)extNames;
             }
             dci.pNext = (nint)f2;
         }
         nint dev;
         try { Check(vkCreateDevice(pd, &dci, 0, &dev), "vkCreateDevice"); }
-        finally { Marshal.FreeHGlobal(fmaName); }
+        finally { Marshal.FreeHGlobal(fmaName); Marshal.FreeHGlobal(infoName); }
         _device = dev;
         nint queue;
         vkGetDeviceQueue(_device, _family, 0, &queue);
@@ -530,6 +536,28 @@ public sealed unsafe partial class GpuDevice : IDisposable
         }
         _modules.Add(module);
         return module;
+    }
+
+    bool _hasShaderInfo;
+
+    /// <summary>The driver's disassembly of a compute pipeline (VK_AMD_shader_info,
+    /// VK_SHADER_INFO_TYPE_DISASSEMBLY_AMD), or null if the device was not opened
+    /// with <see cref="DeviceOptions.ShaderInfo"/> or does not have the extension.</summary>
+    public string? Disassembly(ulong pipeline)
+    {
+        if (!_hasShaderInfo) return null;
+        nint name = Marshal.StringToHGlobalAnsi("vkGetShaderInfoAMD");
+        nint fp;
+        try { fp = vkGetDeviceProcAddr(_device, name); }
+        finally { Marshal.FreeHGlobal(name); }
+        if (fp == 0) return null;
+        var f = (delegate* unmanaged<nint, ulong, uint, uint, nuint*, byte*, int>)fp;
+        nuint size = 0;
+        if (f(_device, pipeline, SHADER_STAGE_COMPUTE, 2u, &size, null) != 0 || size == 0) return null;
+        var buf = new byte[(int)size];
+        fixed (byte* b = buf)
+            if (f(_device, pipeline, SHADER_STAGE_COMPUTE, 2u, &size, b) != 0) return null;
+        return System.Text.Encoding.ASCII.GetString(buf, 0, (int)size).TrimEnd('\0');
     }
 
     public ulong Pipeline(ulong module, string entry)

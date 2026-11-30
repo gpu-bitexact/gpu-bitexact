@@ -34,8 +34,8 @@ public static class Erosion
         int w = 1 << log2W, n = w * w;
         uint g = Groups(n);
         using var d = new Depressions(dev) { UseBasins = basins };
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
         ulong T(string e) => dev.Pipeline(terr, e);
         var pc = new KernelParams((uint)n, U(DtU), U(DtK), (uint)log2W);
         var h = d.Temp(n);
@@ -48,7 +48,7 @@ public static class Erosion
         var rounds = new int[steps];
         GpuBuffer area = h;
         GpuBuffer[]? sed = null;
-        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv"))) : 0;
+        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"basins.{Shaders.Pipeline}.spv"))) : 0;
         double routeUs = 0;
         for (int s = 0; s < steps; s++)
         {
@@ -142,8 +142,8 @@ public static class Erosion
         int w = 1 << log2W, n = w * w;
         uint g = Groups(n);
         using var d = new Depressions(dev) { UseBasins = true, TileRoundBound = tileRoundBound };
-        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
-        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+        ulong terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
+        ulong prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
         ulong T(string e) => dev.Pipeline(terr, e);
         var pc = new KernelParams((uint)n, U(DtU), U(DtK), (uint)log2W);
         var pcr = new KernelParams((uint)n, 0, 0, (uint)log2W);
@@ -177,7 +177,7 @@ public static class Erosion
             else { hcur = d.Temp(n); Q = d.Temp(2L * n); SA = d.Temp(2L * n); SB = d.Temp(2L * n); D = d.Temp(n); hh = d.Temp(n); PA = d.Temp(n); PB = d.Temp(n); }
             cS = d.Temp(8); cD = d.Temp(8); cD2 = d.Temp(8);
         }
-        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv"))) : 0;
+        ulong bas = SedRounds > 0 ? dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"basins.{Shaders.Pipeline}.spv"))) : 0;
         ulong B(string e) => dev.Pipeline(bas, e);
         ulong Pf(string e) => dev.Pipeline(prim, e);
         var pc2 = new KernelParams(2u * (uint)n, 0, 0, 0);

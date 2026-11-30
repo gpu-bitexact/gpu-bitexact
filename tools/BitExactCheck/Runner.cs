@@ -16,6 +16,9 @@ public static class Shaders
     public static readonly string[] Variants = ["default", "precise", "precise-dp"];
 
     public static string Dir { get; set; } = Locate();
+    /// <summary>Variant of primitives/terrain/basins the terrain pipelines load
+    /// (`--pipeline-variant`, default precise).</summary>
+    public static string Pipeline { get; set; } = "precise";
 
     static string Locate()
     {

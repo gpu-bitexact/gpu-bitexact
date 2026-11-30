@@ -19,9 +19,10 @@ var probe = DeviceProbe.Run(dev, spirv);
 Console.WriteLine($"{dev.Info.Name}: self-test {(probe.Passed ? "passed" : "FAILED: " + probe.Reason)}");
 if (!probe.Passed) return 1;
 
-// 2. GPU: one dispatch, four heights per thread.
+// 2. GPU: one dispatch, four heights per thread. DenormPreserve is added where
+// the device reports it (RULES.md §2), as DeviceProbe did for the probe.
 using var output = dev.CreateBuffer(N * 4, MemoryKind.Readback);
-ulong pipe = dev.Pipeline(dev.LoadModule(spirv), "heights");
+ulong pipe = dev.Pipeline(dev.LoadModule(SpirvPatch.ForDevice(spirv, dev.Info)), "heights");
 dev.Dispatch(pipe, null, output, new KernelParams(N, Octaves, Seed, OriginX), N / 4 / 64);
 var gpu = output.AsSpan<uint>();
 

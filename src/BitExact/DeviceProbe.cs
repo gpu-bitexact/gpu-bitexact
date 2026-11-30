@@ -105,7 +105,9 @@ public static class DeviceProbe
                 return new(false, "SPIR-V audit: " + audit.Summary, lanes, 0);
         }
 
-        ulong module = device.LoadModule(spirv);
+        // The float controls this device gets (RULES.md §2): RTE, plus
+        // DenormPreserve where it reports shaderDenormPreserveFloat32.
+        ulong module = device.LoadModule(SpirvPatch.ForDevice(spirv, device.Info));
         ulong pipe = device.Pipeline(module, "probe");
         using var input = device.CreateBuffer(Count * 16, MemoryKind.Upload);
         using var output = device.CreateBuffer(Count * 16, MemoryKind.Readback);

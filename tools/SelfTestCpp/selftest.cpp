@@ -132,6 +132,9 @@ struct Dev
     std::deque<Buf> bufs;
     Buf dummy;
     std::string error;
+    // RULES.md §2: the shipped modules also declare DenormPreserve 32 on a device
+    // that reports shaderDenormPreserveFloat32 (patched at load, loadShipped).
+    bool denormPreserve = false;
 
     bool fail(const std::string& e) { if (error.empty()) error = e; return false; }
 };
@@ -291,6 +294,58 @@ static int loadModule(Dev& d, const uint32_t* words, size_t bytes)
     return d.modOf[words] = (int)d.mods.size() - 1;
 }
 
+// OpCapability DenormPreserve and OpExecutionMode %e DenormPreserve 32 on
+// every entry point (the modules already have SPV_KHR_float_controls or are
+// SPIR-V 1.4+, because they declare RoundingModeRTE). Empty on bad input.
+static std::vector<uint32_t> addDenormPreserve(const uint32_t* w, size_t n)
+{
+    if (n < 5 || w[0] != 0x07230203u) return {};
+    size_t lastCap = 0, lastMode = 0;
+    bool hasCap = false;
+    std::vector<uint32_t> entries, done;
+    for (size_t i = 5; i < n;)
+    {
+        uint32_t op = w[i] & 0xFFFFu, len = w[i] >> 16;
+        if (len == 0 || i + len > n) return {};
+        if (op == 17) { lastCap = i + len; hasCap |= w[i + 1] == 4464u; }
+        if (op == 15) { entries.push_back(w[i + 2]); lastMode = i + len; }
+        if (op == 16 || op == 331) lastMode = i + len;
+        if (op == 16 && len >= 4 && w[i + 2] == 4459u && w[i + 3] == 32u) done.push_back(w[i + 1]);
+        i += len;
+    }
+    if (!lastCap || !lastMode || entries.empty()) return {};
+    std::vector<uint32_t> out;
+    out.reserve(n + 2 + 4 * entries.size());
+    for (size_t i = 0; i <= n; i++)
+    {
+        if (i == lastCap && !hasCap) out.insert(out.end(), { (2u << 16) | 17u, 4464u });
+        if (i == lastMode)
+            for (uint32_t e : entries)
+                if (std::find(done.begin(), done.end(), e) == done.end())
+                    out.insert(out.end(), { (4u << 16) | 16u, e, 4459u, 32u });
+        if (i < n) out.push_back(w[i]);
+    }
+    return out;
+}
+
+// A shipped module (probe, kernels, depressions): with DenormPreserve where the
+// device reports it.
+static int loadShipped(Dev& d, const uint32_t* words, size_t bytes)
+{
+    if (!d.denormPreserve) return loadModule(d, words, bytes);
+    auto it = d.modOf.find(words);
+    if (it != d.modOf.end()) return it->second;
+    std::vector<uint32_t> p = addDenormPreserve(words, bytes / 4);
+    if (p.empty()) { d.fail("DenormPreserve patch failed"); return -1; }
+    VkShaderModuleCreateInfo smci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    smci.codeSize = p.size() * 4;
+    smci.pCode = p.data();
+    VkShaderModule m;
+    if (vkCreateShaderModule(d.dev, &smci, nullptr, &m) != VK_SUCCESS) { d.fail("vkCreateShaderModule failed"); return -1; }
+    d.mods.push_back(m);
+    return d.modOf[words] = (int)d.mods.size() - 1;
+}
+
 static VkPipeline pipe(Dev& d, int mod, const char* entry)
 {
     auto key = std::make_pair(mod, std::string(entry));
@@ -425,7 +480,7 @@ static Probe runProbe(Dev& d, const std::vector<uint32_t>& want)
 {
     Probe p;
     auto t0 = std::chrono::steady_clock::now();
-    int m = loadModule(d, kSpv_selftest, sizeof kSpv_selftest);
+    int m = loadShipped(d, kSpv_selftest, sizeof kSpv_selftest);
     if (m < 0) { p.reason = d.error; return p; }
     VkPipeline pp = pipe(d, m, "probe");
     Buf* in = temp(d, 64 * 4, true);
@@ -455,7 +510,7 @@ struct Ratio { const char* name; const char* soft; const char* hw; double value;
 
 static bool bench(Dev& d, std::vector<Ratio>& ratios, double& fbmUs)
 {
-    int m = loadModule(d, kSpv_kernels, sizeof kSpv_kernels);
+    int m = loadShipped(d, kSpv_kernels, sizeof kSpv_kernels);
     if (m < 0) return false;
     const uint32_t n = 1u << 20, groups = n / 64;
     Buf* outb = temp(d, (size_t)n * 4);
@@ -501,9 +556,9 @@ static DepResult depressions(Dev& d)
     DepResult res;
     const int log2W = 10, n = 1 << (2 * log2W), N = n + 1, WG = 256;
     auto groups = [&](int64_t c) { return (uint32_t)((c + WG - 1) / WG); };
-    int prim = loadModule(d, kSpv_primitives, sizeof kSpv_primitives);
-    int terr = loadModule(d, kSpv_terrain, sizeof kSpv_terrain);
-    int bas = loadModule(d, kSpv_basins, sizeof kSpv_basins);
+    int prim = loadShipped(d, kSpv_primitives, sizeof kSpv_primitives);
+    int terr = loadShipped(d, kSpv_terrain, sizeof kSpv_terrain);
+    int bas = loadShipped(d, kSpv_basins, sizeof kSpv_basins);
     if (prim < 0 || terr < 0 || bas < 0) { res.skipped = d.error; return res; }
     auto P = [&](const char* e) { return pipe(d, prim, e); };
     auto T = [&](const char* e) { return pipe(d, terr, e); };
@@ -737,7 +792,7 @@ struct Variant
 };
 #define BLOB(x) kSpv_##x, sizeof kSpv_##x
 static const Variant kVariants[] = {
-    { "precise", "as shipped: slangc -fp-mode precise (NoContraction) + RoundingModeRTE 32", BLOB(d_precise), BLOB(d_precise), 0, N_RTE, false },
+    { "precise", "slangc -fp-mode precise (NoContraction) + RoundingModeRTE 32 (as shipped up to v3; v4 also declares DenormPreserve 32 where reported)", BLOB(d_precise), BLOB(d_precise), 0, N_RTE, false },
     { "no-float-controls", "as shipped up to v2: NoContraction, no float-controls execution mode", BLOB(d_norte), BLOB(d_norte), 0, 0, false },
     { "denorm-preserve-only", "NoContraction + DenormPreserve 32, no RoundingModeRTE", BLOB(d_preserve_norte), BLOB(d_preserve_norte), 0, N_DP, false },
     { "denorm-preserve", "+ DenormPreserve 32 (-denorm-mode-fp32 preserve)", BLOB(d_preserve), BLOB(d_preserve), 0, N_DP | N_RTE, false },
@@ -1037,6 +1092,7 @@ int main(int argc, char** argv)
         else if (!open(d, pds[i], r.int64 && r.atom64)) r.verdict = "NO: " + d.error;
         else
         {
+            d.denormPreserve = r.dp;
             r.probe = runProbe(d, want);
             r.verdict = !cpuOk ? "NO: CPU reference broken"
                 : !r.probe.passed ? "NO: " + r.probe.reason
@@ -1116,7 +1172,7 @@ int main(int argc, char** argv)
 #endif
     std::string cpuRef = cpuOk ? "ok" : fmt("broken, digest 0x%016llX", (unsigned long long)digest);
     std::string audit = "not run in the C++ build (the embedded selftest.precise.spv is the module the C# self-test audits)";
-    std::string scope = "Vulkan SPIR-V compiled with NoContraction (slangc -fp-mode precise) and RoundingModeRTE 32; not WebGPU/WGSL";
+    std::string scope = "Vulkan SPIR-V compiled with NoContraction (slangc -fp-mode precise), RoundingModeRTE 32, and DenormPreserve 32 where the device reports it; not WebGPU/WGSL";
 
     // Benchmarks: bench text shared by both outputs.
     for (auto& r : rows)
@@ -1129,7 +1185,7 @@ int main(int argc, char** argv)
     {
         std::string j = "{\n";
         j += "  \"tool\": \"bitexact-selftest-cpp\",\n";
-        j += "  \"version\": 3,\n";
+        j += "  \"version\": 4,\n";
         j += "  \"date\": " + jsonStr(date) + ",\n";
         j += "  \"os\": " + jsonStr(osName()) + ",\n";
         j += "  \"runtime\": " + jsonStr(runtime) + ",\n";
@@ -1176,6 +1232,7 @@ int main(int argc, char** argv)
                     }
                 j += first ? "]\n      },\n" : "\n        ]\n      },\n";
             }
+            j += "      \"declaredFloatControls\": " + jsonStr(r.dp ? "RoundingModeRTE 32, DenormPreserve 32" : "RoundingModeRTE 32") + ",\n";
             j += "      \"verdict\": " + jsonStr(r.verdict) + ",\n";
             if (!r.diagRan) j += "      \"diagnostics\": " + (doDiag ? "{ \"ran\": false, \"reason\": " + jsonStr(r.diagSkipped) + " }" : std::string("null")) + ",\n";
             else

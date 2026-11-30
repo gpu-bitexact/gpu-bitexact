@@ -38,8 +38,8 @@ public sealed partial class Depressions : IDisposable
     public Depressions(GpuDevice dev)
     {
         _dev = dev;
-        _prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
-        _terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "terrain.precise.spv")));
+        _prim = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
+        _terr = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"terrain.{Shaders.Pipeline}.spv")));
         _ctl = Temp(8, MemoryKind.Upload);
     }
 
@@ -49,7 +49,7 @@ public sealed partial class Depressions : IDisposable
     ulong Pr(string e) => _dev.Pipeline(_prim, e);
     ulong Bn(string e)
     {
-        if (_basins == 0) _basins = _dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "basins.precise.spv")));
+        if (_basins == 0) _basins = _dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"basins.{Shaders.Pipeline}.spv")));
         return _dev.Pipeline(_basins, e);
     }
     static uint Groups(int n) => (uint)((n + WG - 1) / WG);

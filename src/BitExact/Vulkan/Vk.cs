@@ -221,6 +221,7 @@ public static unsafe class Vk
     }
 
     [DllImport(Lib)] public static extern int vkCreateInstance(VkInstanceCreateInfo* info, nint alloc, nint* instance);
+    [DllImport(Lib)] public static extern nint vkGetDeviceProcAddr(nint device, nint name);
     [DllImport(Lib)] public static extern void vkDestroyInstance(nint instance, nint alloc);
     [DllImport(Lib)] public static extern int vkEnumeratePhysicalDevices(nint instance, uint* count, nint* devices);
     [DllImport(Lib)] public static extern void vkGetPhysicalDeviceProperties(nint pd, byte* props);

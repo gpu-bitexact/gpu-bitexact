@@ -24,7 +24,7 @@ public static class FlowProfile
         GpuBuffer Temp(int words, MemoryKind k = MemoryKind.DeviceOnly) { var b = dev.CreateBuffer((ulong)words * 4, k); temps.Add(b); return b; }
         try
         {
-            ulong module = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, "primitives.precise.spv")));
+            ulong module = dev.LoadModule(File.ReadAllBytes(Path.Combine(Shaders.Dir, $"primitives.{Shaders.Pipeline}.spv")));
             ulong P(string e) => dev.Pipeline(module, e);
             uint g = Groups(n);
             var pc = new KernelParams((uint)n, 8, 0xF10Au, (uint)log2W);
