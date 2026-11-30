@@ -343,4 +343,5 @@ The code is original. Methods and constants come from earlier work:
   180–181, 2013). Sediment: Davy & Lague (*JGR* 2009), in the form of Yuan et
   al. (*JGR Earth Surface* 2019).
 
-More sources are listed at the end of [RULES.md](RULES.md).
+Coefficients and methods borrowed from fdlibm and Cephes (no code copied) and the
+fdlibm notice: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). More sources are listed at the end of [RULES.md](RULES.md).

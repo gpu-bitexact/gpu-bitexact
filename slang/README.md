@@ -41,4 +41,5 @@ from the same source: `slangc -target cpp` (or `sharedlib`) with
 `-fp-mode precise`, compiled without floating-point contraction
 (`-ffp-contract=off` for clang/gcc; MSVC without `/fp:fast` / `/fp:contract`).
 
-License: MIT (`LICENSE` in this directory).
+License: MIT (`LICENSE` in this directory). Coefficients and methods borrowed from fdlibm and Cephes, no code
+copied: `THIRD-PARTY-NOTICES.md` in this directory (keep it when copying the directory).
