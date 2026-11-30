@@ -5,48 +5,75 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
-## Unreleased
+## 0.9.0 (2026-11-30)
 
-Library unchanged (0.8.0).
+The Slang code is unchanged from 0.8.0. The version marks a change in the
+rules for compiling and loading it, and the round 9 and 10 measurements.
+
+### Rules and library
+
+- **DenormPreserve 32, where the device reports `shaderDenormPreserveFloat32`**
+  (RULES §2), on top of RoundingModeRTE 32 everywhere. Apply it at load time
+  with `SpirvPatch.AddDenormPreserve` or `SpirvPatch.ForDevice(spirv,
+  device.Info)`. `DeviceProbe`, both examples and the C++ self-test do.
+  - Why: an application kernel on AMD (RDNA2, 26.11.2, proprietary
+    compiler) passed the audit and the self-test but differed from the CPU
+    in 43% of its points. With DenormPreserve declared as well, every point
+    matched. The cause is not located, and kernels built here to reproduce
+    it do not (REPORT, round 10).
+  - Measured on that driver: no bit changes in any exact test or terrain
+    pipeline. Hardware `a/b` is 2.8× slower, and the software divisions
+    that use it as an estimate are 17–20% slower. Everything else is
+    level.
+  - NVIDIA and lavapipe do not report the feature and do not get it.
+- **AMD LLPC passes with RoundingModeRTE.** Self-test v3 (Radeon 880M
+  25.12.1, RX 9070 XT 26.11.2): YES, all probe entries and the 1024²
+  depressions identical. The control without float controls still fails
+  entry 3, so the declaration is the fix (REPORT R9.4).
+- **Intel.** Intel UHD (Tiger Lake, driver 30.0.101.1660) differs in 3/64
+  fBm entries. It is not pursued for now. The self-test rejects the device
+  (CPU path), and hardware reports are welcome.
+- **README.** It now says what a self-test pass does not show: whoever
+  generates shared data should compare their own kernels with the CPU.
 
 ### Harness
 
-- Components (equal-W labels), the lake spill tree (Borůvka on the raw
-  saddle keys) and the sediment rounds of the erosion step are recorded
-  GPU-driven too, so no loop of the pipeline waits for the host.
-  - `depressions --methods 4`: the whole depression pipeline in one
+- **Every loop of the pipeline GPU-driven.** Components (equal-W labels),
+  the lake spill tree (Borůvka on the raw saddle keys) and the sediment
+  rounds of the erosion step are recorded GPU-driven too, so no loop waits
+  for the host.
+  - `depressions --methods 4` runs the whole depression pipeline in one
     submission.
-  - `spilltree`: a GPU-driven row next to the host-driven one.
-  - `gpudriven --sediment G:rounds`: erosion with deposition, GPU-driven.
-  - Same bits as the host-driven runs and the CPU reference
-    (REPORT, round 9).
-- `bitexact-check` exits with code 3 when a bit-identity check fails
-  (audit, Slang CPU target, terrain pipelines). The Markdown output is
-  unchanged.
-- C# self-test: `--accept-software` counts a passing software device for the
-  exit code (CI only).
-- Fixed: `slangcpu` crashed because four division kernels of the suite
-  (`b_div_normal`, `b_div_rcp`, `b_div_det`, `b_div_normal_det`) were
-  missing from the CPU export. All four now match.
-
-### Results
-
-- Intel UHD (Tiger Lake, driver 30.0.101.1660): the 3/64 fBm mismatch is not
-  pursued for now. The self-test rejects the device (CPU path); hardware
-  reports are welcome.
-
-- Self-test v3 on AMD LLPC (Radeon 880M 25.12.1, RX 9070 XT 26.11.2): YES,
-  all probe entries and the 1024² depressions identical. The control
-  without float controls still fails entry 3, so the RTE declaration is the
-  fix (REPORT R9.4).
+  - `spilltree` gets a GPU-driven row next to the host-driven one.
+  - `gpudriven --sediment G:rounds` runs erosion with deposition.
+  - Same bits as the host-driven runs and the CPU reference (REPORT,
+    round 9).
+- **Exit code.** `bitexact-check` exits with code 3 when a bit-identity
+  check fails (audit, Slang CPU target, terrain pipelines).
+- **New commands.**
+  - `isa`: the driver's ISA through VK_AMD_shader_info, with the
+    multiply-add instructions per entry point. It works for any SPIR-V file
+    (`--spv`) and builds the layout from the module's bindings.
+  - `madtie`, `shapes`: kernels built to reproduce the AMD mismatch.
+  - `--pipeline-variant` selects the shader variant of the terrain
+    pipelines.
+- **C# self-test.** `--accept-software` counts a passing software device for
+  the exit code (CI only).
+- **C++ self-test v4** (report version 4, `declaredFloatControls` per
+  device): DenormPreserve where reported.
+- **Fixed.** `slangcpu` crashed because four division kernels of the suite
+  were missing from the CPU export.
 
 ### Repository
 
-- CI workflow: C# build; every shader compiled, `spirv-val` and the audit
-  with its bad samples; the Slang CPU target against the C# reference;
-  self-tests and 1024² terrain checks on Mesa lavapipe (regression only, not
-  GPU evidence).
-- Hardware report issue template, CONTRIBUTING.md, this changelog.
+- **CI workflow.**
+  - C# build;
+  - every shader compiled, `spirv-val`, and the audit with its bad samples;
+  - the Slang CPU target against the C# reference;
+  - self-tests and 1024² terrain checks on Mesa lavapipe (regression only,
+    not GPU evidence).
+- **Contributor files.** A hardware-report issue template, CONTRIBUTING.md
+  and this changelog.
 
 ## 0.8.0 (2026-11-30)
 

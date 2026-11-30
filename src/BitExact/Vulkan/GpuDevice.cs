@@ -579,12 +579,15 @@ public sealed unsafe partial class GpuDevice : IDisposable
         for (uint s = 0; s < sets; s++)
         {
             var mine = bindings.Where(b => b.Set == s).ToArray();
-            var lb = stackalloc VkDescriptorSetLayoutBinding[Math.Max(mine.Length, 1)];
+            var lb = new VkDescriptorSetLayoutBinding[Math.Max(mine.Length, 1)];
             for (int i = 0; i < mine.Length; i++)
                 lb[i] = new VkDescriptorSetLayoutBinding { binding = mine[i].Binding, descriptorType = mine[i].Type, descriptorCount = Math.Max(mine[i].Count, 1), stageFlags = SHADER_STAGE_COMPUTE };
-            var ci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = (uint)mine.Length, pBindings = (nint)lb };
             ulong l;
-            Check(vkCreateDescriptorSetLayout(_device, &ci, 0, &l), "vkCreateDescriptorSetLayout");
+            fixed (VkDescriptorSetLayoutBinding* plb = lb)
+            {
+                var ci = new VkDescriptorSetLayoutCreateInfo { sType = ST_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, bindingCount = (uint)mine.Length, pBindings = (nint)plb };
+                Check(vkCreateDescriptorSetLayout(_device, &ci, 0, &l), "vkCreateDescriptorSetLayout");
+            }
             layouts[s] = l;
             _inspectSetLayouts.Add(l);
         }

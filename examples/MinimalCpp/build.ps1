@@ -16,7 +16,10 @@ if (-not $Slangc) {
 }
 if (-not $Cxx) { foreach ($c in 'clang++', 'g++') { $g = Get-Command $c -ErrorAction SilentlyContinue; if ($g) { $Cxx = $g.Source; break } } }
 if (-not $Cxx) { throw 'no C++ compiler (set CXX)' }
-[string[]]$inc = if ($env:VULKAN_SDK) { @('-I', (Join-Path $env:VULKAN_SDK 'Include')) } else { @() }
+# Vulkan headers from the SDK: Include on Windows, include on Linux (the
+# system headers may be too old for VK_KHR_shader_fma).
+$incDir = if ($env:VULKAN_SDK) { @('Include', 'include') | ForEach-Object { Join-Path $env:VULKAN_SDK $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+[string[]]$inc = if ($incDir) { @('-I', $incDir) } else { @() }
 
 # Compiler temporaries next to the example, not in the system temp directory.
 $work = Join-Path $here 'obj'
