@@ -96,12 +96,19 @@ other applications on the same desktop.
 
 The application split the kernel into 13 smaller entry points, so that the
 last step makes no calls to large non-inlined functions inside branches.
-- The 3080 Ti ran the split version on the reproducing point once, one
-  dispatch per submission. It was bit-identical to the CPU reference, with
-  no TDR, and the 12 dispatches took 0.1–8.8 ms of GPU time each.
+- The 3080 Ti ran the split version one dispatch per submission, in
+  stages: the reproducing point, then the 128² window that hung, then a
+  1032² window, then all 8 windows of the application's test case with the
+  validation layer on. Every output was bit-identical to the CPU reference,
+  and no stage caused a TDR.
+  - On the reproducing point, the 12 dispatches took 0.1–8.8 ms of GPU time
+    each.
+  - The 1032² window took 147.6 ms.
 - It is also bit-identical on AMD and lavapipe.
+- Not yet run on the 3080 Ti: the split version batched into one
+  submission.
 
-That is one run. The split changed several things at once: the size of
+It is one configuration on one driver. The split changed several things at once: the size of
 each kernel, the number of calls, the entry points, and the calls inside
 branches. It does not show which of them matters, so there is no audit
 rule. The control kernel has more calls inside branches than the hanging

@@ -867,9 +867,12 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   AMD iGPU and lavapipe. It has 44 `DontInline` functions and 183 real calls.
   A watchdog on every loop back edge did not stop the hang, so the hang is
   not a runaway structured loop. Cause and workaround are open
-  (`results/2026-11-30-round10-nvidia-hang.md`). [measured, one run] Split
-  into 13 smaller kernels, the same work passes on the 3080 Ti,
-  bit-identical. Keep the call graph of one dispatch small.
+  (`results/2026-11-30-round10-nvidia-hang.md`). [measured] Split into 13
+  smaller kernels and run one dispatch per submission, the same work
+  passes on the 3080 Ti, bit-identical to the CPU reference. That covers
+  the hanging point, its 128² window, a 1032² window and the application's
+  8-window test case. Batched submission is not yet tested there. Keep
+  the call graph of one dispatch small.
 - **A timeout is not a hang, and it is not the end of the work.**
   - lavapipe compiles a shader at its first dispatch, not at pipeline
     creation. For a 1.2 MB module that took 38 s; the next dispatches took
