@@ -102,6 +102,7 @@ switch (cmd)
     case "gpudriven": GpuDrivenRun(); break;
     case "cppfixture": CppFixture(); break;
     case "basinlib": BasinLibCmd(); break;
+    case "basinext": BasinExtCmd(); break;
     case "audit": Out("## SPIR-V whitelist audit"); Out(); Out(AuditCheck.Run()); break;
     case "madtie": MadTieCmd(); break;
     case "shapes":
@@ -345,6 +346,21 @@ void BasinLibCmd()
     using var ctx = new VkContext(apis[^1], validation);
     var devs = DeviceIndices(ctx).Where(i => ctx.Devices[i].DeviceType != "cpu").Select(i => ctx.Open(i, new DeviceOptions(Int64Atomics: true))).ToList();
     try { Out(BasinLib.Run(dll, sizes, () => devs, Console.WriteLine)); }
+    finally { foreach (var d in devs) d.Dispose(); }
+}
+
+// bx_basins with caller edge keys and outlets: GPU kernels (every selected
+// device, software ones too), the Slang CPU library (--dll none skips it), C# reference.
+void BasinExtCmd()
+{
+    string dllOpt = opts.GetValueOrDefault("dll", Path.Combine(Shaders.Dir, OperatingSystem.IsWindows() ? "bx_basins_cpu.clang.dll" : "bx_basins_cpu.clang.so"));
+    string? dll = dllOpt == "none" ? null : dllOpt;
+    var sizes = opts.GetValueOrDefault("sizes", "9,11").Split(',').Select(int.Parse).ToArray();
+    Out("## Library module bx_basins: caller edge keys and outlets");
+    Out();
+    using var ctx = new VkContext(apis[^1], validation);
+    var devs = DeviceIndices(ctx).Select(i => ctx.Open(i, new DeviceOptions(Int64Atomics: true))).ToList();
+    try { Out(BasinExt.Run(dll, sizes, devs, Console.WriteLine)); }
     finally { foreach (var d in devs) d.Dispose(); }
 }
 

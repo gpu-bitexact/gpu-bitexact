@@ -125,7 +125,18 @@ public static class SpillTree
         var h = Depressions.HeightsCpu(log2W, 0xF10Au, 8);
         var hk = h.Select(f => Depressions.Key(BitConverter.SingleToUInt32Bits(f))).ToArray();
         bool Edge(int i) { int x = i & (w - 1), y = i >> log2W; return x == 0 || y == 0 || x == w - 1 || y == w - 1; }
-        // D8 receivers: lowest strictly lower neighbour, smallest index on ties.
+        var root = D8Roots(hk, log2W);
+        var basin = new uint[n];
+        for (int i = 0; i < n; i++) basin[i] = Edge(root[i]) ? (uint)n : (uint)root[i];
+        return Kruskal(hk, basin, log2W, sw);
+    }
+
+    /// <summary>The D8 root of every cell: descend to the lowest strictly lower
+    /// neighbour (smallest index on ties) until a pit or a map-edge cell.</summary>
+    public static int[] D8Roots(uint[] hk, int log2W)
+    {
+        int w = 1 << log2W, n = w * w;
+        bool Edge(int i) { int x = i & (w - 1), y = i >> log2W; return x == 0 || y == 0 || x == w - 1 || y == w - 1; }
         var rcv = new int[n];
         Parallel.For(0, n, i =>
         {
@@ -142,7 +153,6 @@ public static class SpillTree
             }
             rcv[i] = r;
         });
-        var basin = new uint[n];
         var root = new int[n];
         Array.Fill(root, -1);
         var path = new List<int>();
@@ -155,7 +165,12 @@ public static class SpillTree
             root[c] = r;
             foreach (int p in path) root[p] = r;
         }
-        for (int i = 0; i < n; i++) basin[i] = Edge(root[i]) ? (uint)n : (uint)root[i];
+        return root;
+    }
+
+    static Tree Kruskal(uint[] hk, uint[] basin, int log2W, Stopwatch sw)
+    {
+        int w = 1 << log2W, n = w * w;
         // All cross-basin pairs, Kruskal.
         var cand = new List<ulong>();
         for (int u = 0; u < n; u++)
@@ -188,9 +203,10 @@ public static class SpillTree
         return tree;
     }
 
-    static (uint, uint) Ends(ulong key, uint[] basin, int w)
+    internal static (uint, uint) Ends(ulong key, uint[] basin, int w)
     {
         uint e = (uint)key;
+        if ((e >> 2) >= (uint)basin.Length) return (basin[e - 4u * (uint)basin.Length], (uint)basin.Length);   // outlet edge to O
         int u = (int)(e >> 2), d = (int)(e & 3);
         int v = u + Fdy[d] * w + Fdx[d];
         return (basin[u], basin[v]);
@@ -203,7 +219,7 @@ public static class SpillTree
         int w = 1 << log2W, n = w * w;
         var keys = keysIn.OrderBy(k => k).ToArray();
         var t = new Tree { Basin = basin, Edges = keys };
-        var ids = new HashSet<uint>(basin);
+        var ids = new HashSet<uint>(basin) { (uint)n };   // O is a leaf even when no cell is in it (outlets)
         t.Basins = ids.Count - (ids.Contains((uint)n) ? 1 : 0);
         // Rooted at O: breadth-first over the tree (the orientation of a tree from a root is unique).
         var adj = new Dictionary<uint, List<(uint, ulong)>>();

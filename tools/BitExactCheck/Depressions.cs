@@ -68,6 +68,17 @@ public sealed partial class Depressions : IDisposable
         steps.Clear();
     }
 
+    /// <summary>A device-local buffer with these words (through an upload buffer and f_copy).</summary>
+    public GpuBuffer Upload(uint[] data)
+    {
+        var up = _dev.CreateBuffer((ulong)Math.Max(data.Length, 1) * 4, MemoryKind.Upload);
+        data.CopyTo(up.AsSpan<uint>());
+        var dst = Temp(data.Length);
+        _dev.RunSequence([new(Pr("f_copy"), [up, dst], new KernelParams((uint)data.Length, 0, 0, 0), Groups(data.Length))]);
+        up.Dispose();
+        return dst;
+    }
+
     public uint[] Read(GpuBuffer src, int words)
     {
         var r = Temp(words, MemoryKind.Readback);
@@ -165,8 +176,11 @@ public sealed partial class Depressions : IDisposable
     public GpuBuffer BasinState => _bnTemps![3];
 
     /// <summary>With <paramref name="mst"/> set, runs Borůvka on the raw saddle keys
-    /// max(h(u), h(v)) instead and appends the spanning-tree edges to it (W is not written).</summary>
-    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps, GpuBuffer? mst = null)
+    /// max(h(u), h(v)) instead and appends the spanning-tree edges to it (W is not written).
+    /// <paramref name="edgeKeys"/> (4 per cell) and <paramref name="outlets"/> (outlet
+    /// level per cell, INF = none) select the library's BX_EDGE_KEYS and BX_OUTLETS.</summary>
+    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps, GpuBuffer? mst = null,
+                          GpuBuffer? edgeKeys = null, GpuBuffer? outlets = null)
     {
         int n = 1 << (2 * log2W), N = n + 1;
         if (_bnTemps is null || _bnN != n)
@@ -176,17 +190,22 @@ public sealed partial class Depressions : IDisposable
         }
         var t = _bnTemps;
         GpuBuffer rA = t[0], rB = t[1], cb = t[2], bs = t[3], cc = t[4], sl = t[5], pA = t[6], pB = t[7];
-        var pc = new KernelParams((uint)n, mst is null ? 0u : 1u, 0, (uint)log2W);
+        uint mode = (mst is null ? 0u : 1u) | (edgeKeys is null ? 0u : 2u) | (outlets is null ? 0u : 4u);
+        var pc = new KernelParams((uint)n, mode, 0, (uint)log2W);
         uint g = Groups(n), gN = Groups(N);
-        Run([new(Bn("bn_rcv"), [hk, rA], pc, g)]);
-        jumps = JumpSelf(ref rA, ref rB, n);
+        jumps = 0;
+        if (edgeKeys is null)
+        {
+            Run([new(Bn("bn_rcv"), [hk, rA], pc, g)]);
+            jumps = JumpSelf(ref rA, ref rB, n);
+        }
         var steps = new List<GpuDevice.Step> { new(Bn("bn_label"), [rA, cb, bs], pc, gN) };
         int rounds = 0;
         while (true)
         {
             _ctl.AsSpan<uint>()[3] = 0;
             steps.Add(new(Bn("bn_cache"), [cb, bs, cc, sl], pc, gN));
-            steps.Add(new(Bn("bn_edges"), [hk, cc, null, sl], pc, g));
+            steps.Add(new(Bn("bn_edges"), [edgeKeys ?? hk, cc, outlets, sl], pc, g));
             steps.Add(new(Bn("bn_hook"), [sl, cc, pA, _ctl], pc, gN));
             Run(steps);
             if (_ctl.AsSpan<uint>()[3] == 0) break;

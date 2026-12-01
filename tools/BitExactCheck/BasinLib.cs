@@ -18,7 +18,7 @@ namespace BitExactCheck;
 /// </summary>
 public static unsafe class BasinLib
 {
-    sealed class Lib : IDisposable
+    internal sealed class Lib : IDisposable
     {
         readonly nint _h;
         public readonly delegate* unmanaged<uint, uint> FillScratch, BasinOffset, CompScratch, FlatScratch;
@@ -28,11 +28,12 @@ public static unsafe class BasinLib
         public readonly delegate* unmanaged<uint*, uint*, uint, uint*, void> Components;
         public readonly delegate* unmanaged<uint*, uint*, uint, uint*, uint> Flat;
         public readonly delegate* unmanaged<uint*, uint, uint*, uint, uint*, uint*, uint> Spill;
+        public readonly delegate* unmanaged<uint, uint*, uint*, uint*, uint*, uint, uint*, uint*, uint> FillEx;
         public Lib(string path)
         {
             _h = NativeLibrary.Load(path);
             nint E(string n) => NativeLibrary.GetExport(_h, n);
-            if (((delegate* unmanaged<int>)E("bxb_abi_version"))() != 1) throw new InvalidOperationException("bx_basins_cpu ABI mismatch");
+            if (((delegate* unmanaged<int>)E("bxb_abi_version"))() != 2) throw new InvalidOperationException("bx_basins_cpu ABI mismatch");
             FillScratch = (delegate* unmanaged<uint, uint>)E("bxb_fill_scratch_words");
             BasinOffset = (delegate* unmanaged<uint, uint>)E("bxb_basin_offset");
             CompScratch = (delegate* unmanaged<uint, uint>)E("bxb_components_scratch_words");
@@ -44,14 +45,15 @@ public static unsafe class BasinLib
             Components = (delegate* unmanaged<uint*, uint*, uint, uint*, void>)E("bxb_components");
             Flat = (delegate* unmanaged<uint*, uint*, uint, uint*, uint>)E("bxb_flat");
             Spill = (delegate* unmanaged<uint*, uint, uint*, uint, uint*, uint*, uint>)E("bxb_spill");
+            FillEx = (delegate* unmanaged<uint, uint*, uint*, uint*, uint*, uint, uint*, uint*, uint>)E("bxb_fill_ex");
         }
         public void Dispose() => NativeLibrary.Free(_h);
     }
 
     /// <summary>Spill-tree result in the library's layout (see bxSpillTreeSerial).</summary>
-    sealed record Spill(ulong[] Edges, uint[] Out, uint Leaves, double Ms);
+    internal sealed record Spill(ulong[] Edges, uint[] Out, uint Leaves, double Ms);
 
-    static Spill DeriveLib(Lib lib, uint[] basin, ulong[] edgesIn, int lg)
+    internal static Spill DeriveLib(Lib lib, uint[] basin, ulong[] edgesIn, int lg)
     {
         uint m = (uint)edgesIn.Length;
         var edges = (ulong[])edgesIn.Clone();
@@ -65,7 +67,7 @@ public static unsafe class BasinLib
     }
 
     /// <summary>Differences between a library-layout spill tree and the C# reference tree.</summary>
-    static string CompareSpill(Spill s, SpillTree.Tree c, int lg)
+    internal static string CompareSpill(Spill s, SpillTree.Tree c, int lg)
     {
         int n = 1 << (2 * lg), N = n + 1;
         if (!s.Edges.SequenceEqual(c.Edges)) return "edge set DIFFERENT";

@@ -30,6 +30,25 @@
 //  * Flat distance: 0 on the map edge and where a neighbour has a lower W,
 //    else 1 + min over equal-W neighbours (level-synchronous BFS).
 //
+// Caller-supplied edge keys and outlets (flags BX_EDGE_KEYS, BX_OUTLETS of
+// the ...Ex operators; both off gives the results above, bit for bit):
+//
+//  * BX_EDGE_KEYS: the key of forward edge d of cell u is ek[4u + d], any
+//    order-preserving 32-bit integer, instead of max(h(u), h(v)). Entries of
+//    edges off the map are not read. There is no D8 merging: every cell
+//    starts as its own node.
+//  * BX_OUTLETS: the map edge is no longer the sea. A cell u with
+//    ol[u] != INF is an outlet: a virtual edge from u to O, edge index
+//    4 count + u, key ol[u] (the outlet's water level) << 32 | index. The
+//    edge indices need log2W <= 14. Without BX_EDGE_KEYS (D8 basins) the
+//    key is max(h(u), ol[u]), like a grid edge into u: inside a basin the
+//    nodes do not see heights, and an outlet below its cell would drain the
+//    whole basin below h(u). W is the same as with ol[u] alone.
+//  * W(c) = max(h(c), L(c)), L(c) the minimax over paths from c to O of the
+//    edge keys (an outlet edge counts with its level). INF where no path
+//    reaches O (no outlet). In raw mode the spanning tree may contain
+//    outlet edges; bxEdgeEnds and bxSpillTreeSerial know them.
+//
 // Buffer layouts (words) are given at each operator; N = count + 1.
 module bx_basins;
 
@@ -106,6 +125,24 @@ public struct BxGrid
 // Spill-tree / fill edge key of the forward edge d of cell u at height key k.
 public uint64_t bxEdgeKey(uint k, uint u, uint d) { return (uint64_t(k) << 32) | uint64_t(u * 4u + d); }
 
+// Key of the virtual outlet edge of cell u (BX_OUTLETS) at level k: index 4 count + u.
+public uint64_t bxOutletKey(uint k, BxGrid g, uint u) { return (uint64_t(k) << 32) | uint64_t(4u * g.count + u); }
+
+// Flags of the ...Ex operators and bxFillBasinsSerialEx (bit 0 = raw, as before).
+public static const uint BX_RAW = 1u;          // spill-tree keys (else fill keys)
+public static const uint BX_EDGE_KEYS = 2u;    // edge keys from the caller, ek[4u + d]; no D8 merging
+public static const uint BX_OUTLETS = 4u;      // sea only through outlets, ol[u] != INF = outlet level
+
+// The cell u and the node on the other side (O = count for an outlet edge,
+// else the cached node of the neighbour) of edge index e.
+uint2 bxEdgeOther<W : IWords>(uint e, BxGrid g, W node)
+{
+    uint u = e >> 2u;
+    if (u >= g.count)                                   // outlet edge: 4 count + u
+        return uint2(e - 4u * g.count, g.count);
+    return uint2(u, node.get(g.forward(u, e & 3u)));
+}
+
 // ------------------------------------------------------------------ basin merging (one thread per element)
 
 // [count] hk -> rcv: the D8 receiver (lowest strictly lower neighbour,
@@ -140,11 +177,19 @@ public void bxJumpSelf<W : IWords>(uint i, W cur, W next, W ctl)
 // state: node[B] at B, a[B] at N + B.
 public void bxBasinLabel<W : IWords>(uint i, BxGrid g, W roots, W basin, W state)
 {
+    bxBasinLabelEx(i, g, 0u, roots, basin, state);
+}
+
+// [N] bxBasinLabel with flags: BX_EDGE_KEYS ignores roots (every cell its own
+// node); BX_OUTLETS does not put map-edge roots into O.
+public void bxBasinLabelEx<W : IWords>(uint i, BxGrid g, uint flags, W roots, W basin, W state)
+{
     uint n = g.count;
     if (i < n)
     {
-        uint r = roots.get(i);
-        basin.set(i, g.onEdge(r) ? n : r);
+        uint r = (flags & BX_EDGE_KEYS) != 0u ? i : roots.get(i);
+        bool sea = (flags & BX_OUTLETS) == 0u && g.onEdge(r);
+        basin.set(i, sea ? n : r);
     }
     state.set(i, i);
     state.set(n + 1u + i, 0u);
@@ -168,8 +213,20 @@ public void bxBasinCache<W : IWords>(uint i, BxGrid g, W basin, W state, W cache
 // raw = true: spill-tree keys max(h(u), h(v)); else fill keys max(a(u), h(u), h(v), a(v)).
 public void bxBasinEdges<W : IWords>(uint u, BxGrid g, bool raw, W hk, W cache, W slots)
 {
+    bxBasinEdgesEx(u, g, raw ? BX_RAW : 0u, hk, hk, hk, cache, slots);
+}
+
+// [count] bxBasinEdges with flags. Edge key e = ek[4u + d] (BX_EDGE_KEYS) or
+// max(h(u), h(v)); the slot key is e (raw) or max(a(u), e, a(v)). With
+// BX_OUTLETS, an outlet cell's node also offers its outlet edge to O: e =
+// ol[u] (BX_EDGE_KEYS) or max(h(u), ol[u]), slot key e or max(a(u), e). hk
+// is not read with BX_EDGE_KEYS, ek only with it, ol only with BX_OUTLETS.
+public void bxBasinEdgesEx<W : IWords>(uint u, BxGrid g, uint flags, W hk, W ek, W ol, W cache, W slots)
+{
     uint n = g.count;
-    uint nu = cache.get(u), au = raw ? hk.get(u) : max(cache.get(n + u), hk.get(u));
+    bool raw = (flags & BX_RAW) != 0u, own = (flags & BX_EDGE_KEYS) != 0u;
+    uint nu = cache.get(u), au = raw ? 0u : cache.get(n + u);
+    uint hu = own ? 0u : hk.get(u);
     for (uint d = 0u; d < 4u; d++)
     {
         uint v = g.forward(u, d);
@@ -178,12 +235,22 @@ public void bxBasinEdges<W : IWords>(uint u, BxGrid g, bool raw, W hk, W cache, 
         uint nv = cache.get(v);
         if (nv == nu)
             continue;
-        uint k = max(au, raw ? hk.get(v) : max(cache.get(n + v), hk.get(v)));
+        uint e = own ? ek.get(4u * u + d) : max(hu, hk.get(v));
+        uint k = raw ? e : max(max(au, cache.get(n + v)), e);
         uint64_t key = bxEdgeKey(k, u, d);
         if (nu != n)
             slots.atomicMin64(2u * nu, key);
         if (nv != n)
             slots.atomicMin64(2u * nv, key);
+    }
+    if ((flags & BX_OUTLETS) != 0u && nu != n)
+    {
+        uint lv = ol.get(u);
+        if (lv != INF)
+        {
+            uint e = max(hu, lv);                       // hu = 0 with BX_EDGE_KEYS
+            slots.atomicMin64(2u * nu, bxOutletKey(raw ? e : max(au, e), g, u));
+        }
     }
 }
 
@@ -195,9 +262,8 @@ public void bxBasinHook<W : IWords>(uint i, BxGrid g, W slots, W cache, W hook, 
     uint p = i, m = 0u;
     if (!(lo == 0xFFFFFFFFu && hi == 0xFFFFFFFFu))
     {
-        uint u = lo >> 2u;
-        uint v = g.forward(u, lo & 3u);
-        uint nu = cache.get(u), nv = cache.get(v);
+        uint2 uo = bxEdgeOther(lo, g, cache);
+        uint nu = cache.get(uo.x), nv = uo.y;
         p = nu == i ? nv : nu;
         m = hi;
         ctl.set(3u, 1u);
@@ -250,10 +316,12 @@ public void bxBasinUpdate<W : IWords>(uint i, BxGrid g, W root, W state)
     state.set(n + 1u + i, max(state.get(n + 1u + i), root.get(n + 1u + nd)));
 }
 
-// [count] W = max(h, a(basin)).
+// [count] W = max(h, a(basin)); INF if the basin did not reach O (only
+// possible with BX_OUTLETS and no outlet in its part of the map).
 public void bxBasinFinal<W : IWords>(uint i, BxGrid g, W hk, W basin, W state, W filled)
 {
-    filled.set(i, max(hk.get(i), state.get(g.count + 1u + basin.get(i))));
+    uint b = basin.get(i);
+    filled.set(i, state.get(b) == g.count ? max(hk.get(i), state.get(g.count + 1u + b)) : INF);
 }
 
 // ------------------------------------------------------------------ components of equal W
@@ -401,26 +469,39 @@ public uint bxFillBasinOffset(BxGrid g) { return 2u * g.count; }
 // the Borůvka rounds. Same operators and order of phases as the GPU kernels.
 public uint bxFillBasinsSerial<W : IWords>(BxGrid g, bool raw, W hk, W filled, W scratch, W mst)
 {
+    return bxFillBasinsSerialEx(g, raw ? BX_RAW : 0u, hk, hk, hk, filled, scratch, mst);
+}
+
+// bxFillBasinsSerial with flags (BX_RAW, BX_EDGE_KEYS, BX_OUTLETS): ek =
+// 4 count edge keys (read with BX_EDGE_KEYS), ol = count outlet levels
+// (read with BX_OUTLETS). hk is still needed for W = max(h, L) in fill mode.
+// Same scratch size and layout.
+public uint bxFillBasinsSerialEx<W : IWords>(BxGrid g, uint flags, W hk, W ek, W ol, W filled, W scratch, W mst)
+{
     uint n = g.count, N = n + 1u;
+    bool raw = (flags & BX_RAW) != 0u;
     W rA = scratch, rB = scratch.at(n), cb = scratch.at(2u * n), bs = scratch.at(3u * n);
     W cc = scratch.at(3u * n + 2u * N), sl = scratch.at(5u * n + 2u * N);
     W pA = scratch.at(5u * n + 4u * N), pB = scratch.at(5u * n + 7u * N), ctl = scratch.at(5u * n + 9u * N);
-    for (uint i = 0u; i < n; i++) bxBasinReceiver(i, g, hk, rA);
-    for (;;)
+    if ((flags & BX_EDGE_KEYS) == 0u)
     {
-        ctl.set(3u, 0u);
-        for (uint i = 0u; i < n; i++) bxJumpSelf(i, rA, rB, ctl);
-        W t = rA; rA = rB; rB = t;
-        if (ctl.get(3u) == 0u) break;
+        for (uint i = 0u; i < n; i++) bxBasinReceiver(i, g, hk, rA);
+        for (;;)
+        {
+            ctl.set(3u, 0u);
+            for (uint i = 0u; i < n; i++) bxJumpSelf(i, rA, rB, ctl);
+            W t = rA; rA = rB; rB = t;
+            if (ctl.get(3u) == 0u) break;
+        }
     }
-    for (uint i = 0u; i < N; i++) bxBasinLabel(i, g, rA, cb, bs);
+    for (uint i = 0u; i < N; i++) bxBasinLabelEx(i, g, flags, rA, cb, bs);
     if (raw) mst.set(0u, 0u);
     uint rounds = 0u;
     for (;;)
     {
         ctl.set(3u, 0u);
         for (uint i = 0u; i < N; i++) bxBasinCache(i, g, cb, bs, cc, sl);
-        for (uint i = 0u; i < n; i++) bxBasinEdges(i, g, raw, hk, cc, sl);
+        for (uint i = 0u; i < n; i++) bxBasinEdgesEx(i, g, flags, hk, ek, ol, cc, sl);
         for (uint i = 0u; i < N; i++) bxBasinHook(i, g, sl, cc, pA, ctl);
         if (ctl.get(3u) == 0u) break;
         rounds++;
@@ -526,9 +607,8 @@ public void bxSort64<W : IWords>(W a, uint m)
 // The two basins (node ids, O = count) an edge key joins.
 public uint2 bxEdgeEnds<W : IWords>(uint64_t key, BxGrid g, W basin)
 {
-    uint lo = uint(key);
-    uint u = lo >> 2u, v = g.forward(u, lo & 3u);
-    return uint2(basin.get(u), basin.get(v));
+    uint2 uo = bxEdgeOther(uint(key), g, basin);       // outlet edges end at O
+    return uint2(basin.get(uo.x), uo.y);
 }
 
 // Output layout of bxSpillTreeSerial (words), with N = count + 1 node ids
@@ -540,7 +620,7 @@ public uint2 bxEdgeEnds<W : IWords>(uint64_t key, BxGrid g, W basin)
 //   [4N, 5N)    nested-tree parent of the basin's leaf (INF at the root)
 //   [5N, 5N + L + m)            nested-tree parent of node k (INF at the root)
 //   [5N + L + m, 5N + 2(L + m)) saddle level of internal node k
-// where L = number of distinct basins (O included); leaves are the basins
+// where L = number of distinct basins (O always included); leaves are the basins
 // in increasing id order, internal node L + e belongs to sorted edge e.
 public uint bxSpillOutWords(BxGrid g, uint m) { return 5u * (g.count + 1u) + 2u * (g.count + 1u + m); }
 public uint bxSpillScratchWords(BxGrid g, uint m) { return 4u * (g.count + 1u) + 4u * m + 4u + (g.count + 1u + m); }
@@ -594,6 +674,7 @@ public uint bxSpillTreeSerial<W : IWords>(BxGrid g, W basin, W edges, uint m, W 
     // Leaves: distinct basin ids in increasing order.
     for (uint i = 0u; i < N; i++) leaf.set(i, INF);
     for (uint i = 0u; i < n; i++) leaf.set(basin.get(i), 0u);
+    leaf.set(n, 0u);                                    // O, also when no cell is in it (BX_OUTLETS)
     uint L = 0u;
     for (uint i = 0u; i < N; i++) if (leaf.get(i) == 0u) leaf.set(i, L++);
     uint total = L + m;

@@ -17,7 +17,8 @@ import bx_basins;
 struct BxParams
 {
     uint count;     // cells (4^log2W)
-    uint mode;      // bit 0: raw spill-tree keys (bn_edges, bn_mutual)
+    uint mode;      // bit 0: raw spill-tree keys (bn_edges, bn_mutual); bit 1 BX_EDGE_KEYS,
+                    // bit 2 BX_OUTLETS (bn_label, bn_edges)
     uint seed;      // level (fd_expand), value (bn_fill)
     uint log2W;     // log2 of the side length
 };
@@ -41,12 +42,13 @@ BX_KERNEL void bn_fill(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) b1
 BX_KERNEL void bn_rcv(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinReceiver(id.x, bxG(), GpuWords(b0), GpuWords(b1)); }
 // [n] b0 -> b1 = b0(b0); b3 = ctl. Repeat (swapping) until ctl stays 0: the roots.
 BX_KERNEL void bn_jump_self(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxJumpSelf(id.x, GpuWords(b0), GpuWords(b1), GpuWords(b3)); }
-// [N] b0 = roots -> b1 = basin of cell, b2 = basin state (2N).
-BX_KERNEL void bn_label(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinLabel(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2)); }
+// [N] b0 = roots (not read with BX_EDGE_KEYS) -> b1 = basin of cell, b2 = basin state (2N).
+BX_KERNEL void bn_label(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinLabelEx(id.x, bxG(), pc.mode, GpuWords(b0), GpuWords(b1), GpuWords(b2)); }
 // [N] b0 = basin of cell, b1 = state -> b2 = cell cache (2n), b3 = slots (2N).
 BX_KERNEL void bn_cache(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinCache(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
-// [n] b0 = h keys, b1 = cell cache -> b3 = slots.
-BX_KERNEL void bn_edges(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinEdges(id.x, bxG(), bxRaw(), GpuWords(b0), GpuWords(b1), GpuWords(b3)); }
+// [n] b0 = h keys (edge keys, 4 per cell, with BX_EDGE_KEYS), b1 = cell cache,
+// b2 = outlet levels (read with BX_OUTLETS only) -> b3 = slots.
+BX_KERNEL void bn_edges(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinEdgesEx(id.x, bxG(), pc.mode, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), GpuWords(b3)); }
 // [N] b0 = slots, b1 = cell cache -> b2 = hook (3N); b3 = ctl.
 BX_KERNEL void bn_hook(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinHook(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
 // [N] b0 = hook -> b1 = parent (2N); raw mode: b2 = spill-tree edge list.
@@ -55,7 +57,7 @@ BX_KERNEL void bn_mutual(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count)
 BX_KERNEL void bn_jump(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinJump(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b3)); }
 // [N] b0 = (root, path maximum) -> b1 = basin state, in place.
 BX_KERNEL void bn_update(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinUpdate(id.x, bxG(), GpuWords(b0), GpuWords(b1)); }
-// [n] b0 = h keys, b1 = basin of cell, b2 = state -> b3 = W keys.
+// [n] b0 = h keys, b1 = basin of cell, b2 = state -> b3 = W keys (INF where O was not reached).
 BX_KERNEL void bn_final(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinFinal(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
 
 // GPU-driven loops (bxLoop): [1 thread] b1 = status, b2 = parent control

@@ -5,7 +5,7 @@
 import bx_basins;
 import bx_basins_cpu;
 
-export __extern_cpp int bxb_abi_version() { return 1; }
+export __extern_cpp int bxb_abi_version() { return 2; }
 
 export __extern_cpp uint bxb_fill_scratch_words(uint log2W) { return bxFillScratchWords(BxGrid(log2W)); }
 export __extern_cpp uint bxb_basin_offset(uint log2W) { return bxFillBasinOffset(BxGrid(log2W)); }
@@ -26,6 +26,14 @@ export __extern_cpp uint bxb_mst(uint* hk, uint log2W, uint* scratch, uint* mst)
 {
     bxFillBasinsSerial(BxGrid(log2W), true, CpuWords(hk), CpuWords(hk), CpuWords(scratch), CpuWords(mst));
     return mst[0];
+}
+
+// With flags (BX_RAW 1, BX_EDGE_KEYS 2, BX_OUTLETS 4): ek = 4 edge keys per
+// cell, ol = outlet level per cell (INF: not an outlet). Unused arrays may be
+// any pointer. Fill mode writes W; raw mode the edge list into mst.
+export __extern_cpp uint bxb_fill_ex(uint flags, uint* hk, uint* ek, uint* ol, uint* filled, uint log2W, uint* scratch, uint* mst)
+{
+    return bxFillBasinsSerialEx(BxGrid(log2W), flags, CpuWords(hk), CpuWords(ek), CpuWords(ol), CpuWords(filled), CpuWords(scratch), CpuWords(mst));
 }
 
 export __extern_cpp void bxb_components(uint* wk, uint* label, uint log2W, uint* scratch)

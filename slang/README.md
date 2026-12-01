@@ -70,10 +70,34 @@ by index, atomics, `at(offset)`. GPU code passes `GpuWords(buffer)`, a
 `count` = 4^log2W cells and N = count + 1 node ids, where id `count` is the
 ocean O.
 
+**Caller edge keys and outlets.** By default an edge's key is max(h(u), h(v))
+and the map edge is the sea. Two flags change that. They are `mode` bits 1
+and 2 on the GPU and the `flags` of `bxFillBasinsSerialEx`; bit 0 is raw
+mode, as before.
+
+- `BX_EDGE_KEYS` (2): the caller gives the keys. `ek` holds 4 words per cell,
+  and `ek[4u + d]` is the key of forward edge d (E, S, SE, SW) of cell u.
+  Keys are any order-preserving 32-bit integers. Entries for edges off the
+  map are not read. There is no D8 merging: every cell starts as its own
+  node, so the round count grows (log2 of the cell count at most).
+- `BX_OUTLETS` (4): the map edge is no longer the sea. `ol` holds one word
+  per cell: the outlet's water level, or INF (0xFFFFFFFF) where the cell is
+  not an outlet. An outlet is a virtual edge from u to O, with edge index
+  4 count + u (log2W ≤ 14) and key level << 32 | index.
+  - Without `BX_EDGE_KEYS` the key is max(h(u), level), like a grid edge
+    into u. D8 basins need it, and W does not change.
+- W(c) = max(h(c), L(c)), where L(c) is the minimax, over paths from c to O,
+  of the edge keys. It is INF where no path reaches an outlet.
+- In raw mode the spanning tree can contain outlet edges. `bxEdgeEnds` and
+  `bxSpillTreeSerial` map them to O, and O is always a leaf of the nested
+  tree.
+- Both flags off gives the results without them, bit for bit.
+
 **CPU path.** The serial drivers run everything on one thread, in the same
 phase order as the GPU:
 
 - `bxFillBasinsSerial`: W keys; or, in raw mode, the spill-tree edges.
+  `bxFillBasinsSerialEx` takes the flags, the edge keys and the outlets.
 - `bxComponentsSerial`: equal-W labels.
 - `bxFlatDistSerial`: flat distances.
 - `bxSpillTreeSerial`: orientation from O and the nested-depression tree,
@@ -98,13 +122,16 @@ Put a full compute barrier between dispatches. The host loop is the one of
 passes (swapping the two buffers each pass), and stop when ctl[3] stays 0.
 
 1. **Receivers:** `bn_rcv` [n] (b0 = h keys, b1 = rA). Then repeat
-   `bn_jump_self` [n] (rA → rB, b3 = ctl) to get the roots.
-2. **Labels:** `bn_label` [N] (b0 = roots, b1 = basin (n words), b2 = state
-   (2N)). Raw mode only: set the edge-list count (mst word 0) to 0.
+   `bn_jump_self` [n] (rA → rB, b3 = ctl) to get the roots. Skip this step
+   with `BX_EDGE_KEYS`.
+2. **Labels:** `bn_label` [N] (b0 = roots, not read with `BX_EDGE_KEYS`;
+   b1 = basin (n words), b2 = state (2N)). Raw mode only: set the edge-list
+   count (mst word 0) to 0.
 3. **Round loop:** clear ctl, then:
    - `bn_cache` [N] (basin, state → b2 = cache (2n), b3 = slots (2N));
-   - `bn_edges` [n] (h keys, cache → slots; `mode` bit 0 selects the raw
-     saddle keys);
+   - `bn_edges` [n] (b0 = h keys, or the edge keys with `BX_EDGE_KEYS`;
+     b1 = cache; b2 = outlet levels, read with `BX_OUTLETS` only → b3 =
+     slots; `mode` bit 0 selects the raw saddle keys);
    - `bn_hook` [N] (slots, cache → b2 = hook (3N), b3 = ctl).
 
    If ctl[3] = 0, stop: there is no round left. Otherwise:
@@ -113,7 +140,8 @@ passes (swapping the two buffers each pass), and stop when ctl[3] stays 0.
    - repeat `bn_jump` [N] (parent ↔ a second 2N buffer, b3 = ctl);
    - `bn_update` [N] (b0 = the last jump output, b1 = state);
    - start the next round.
-4. **Final, fill mode:** `bn_final` [n] (h keys, basin, state → b3 = W keys).
+4. **Final, fill mode:** `bn_final` [n] (h keys, basin, state → b3 = W keys,
+   INF where no outlet was reached).
 5. **Components:** `cc_init` [n] (b1 = P). Then repeat this round:
    - `bn_copy` [n] (P → Q);
    - `cc_hook` [n] (W, P, Q, ctl);

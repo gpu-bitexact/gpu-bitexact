@@ -40,6 +40,21 @@ commit.
   runs any module unpoisoned and three ways poisoned, all with the
   watchdog, and requires identical buffers. `poison-fixtures` (also in the
   lavapipe CI job) checks the method on `shaders/poison`. RULES §12.
+- `bx_basins` (library): caller edge keys and outlets on the grid. Flag
+  `BX_EDGE_KEYS` reads 4 order-preserving keys per cell (forward edges E, S,
+  SE, SW) instead of max(h(u), h(v)), without D8 merging. Flag `BX_OUTLETS`
+  makes the sea reachable only through caller-marked outlets: a virtual edge
+  to O per outlet cell, key = level << 32 | (4 count + u). W is INF where no
+  outlet is reached. New: `bxBasinLabelEx`, `bxBasinEdgesEx`,
+  `bxFillBasinsSerialEx`, `bxOutletKey`; `bn_label` and `bn_edges` take the
+  flags in `mode` bits 1 and 2 (outlets in b2). With both flags off every
+  result keeps its bits. The nested tree always has O as a leaf. CPU
+  library ABI 2 (`bxb_fill_ex`).
+- `basinext`: the GPU kernels (software devices too), the Slang CPU library
+  and a C# reference by other algorithms (minimax Dijkstra from the sea,
+  Kruskal over all node pairs) on seven cases of edge keys and outlets.
+  Also in the lavapipe CI job (`--dll none`). All "=" on lavapipe, the AMD
+  iGPU and the RTX 3080 Ti (`results/2026-12-01-basins-caller-keys.md`).
 - Round 10: an application kernel that hangs on NVIDIA 610.74 (TDR), with
   what a loop watchdog and the driver statistics showed; open
   (`results/2026-11-30-round10-nvidia-hang.md`, RULES §13).
