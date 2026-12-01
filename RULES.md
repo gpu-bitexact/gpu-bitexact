@@ -721,6 +721,23 @@ Rules can be broken by a driver update. Ship a self-test:
   devices was [reported] in VMAFx #3302.
 - Keep a CPU-vs-GPU comparison test for every shader whose output affects
   shared state (world data, simulation). Purely visual shaders are exempt.
+- **Results must not depend on uninitialised locals.** SPIR-V leaves their
+  values undefined. Two drivers, or two builds of one driver, may give
+  different values, and an uninitialised loop bound can hang the GPU.
+  - Check it with poisoning. `SpirvDebug.PoisonLocals` fills every
+    function-local variable without an initializer, and every `OpUndef`,
+    with a pattern at function entry. Run the kernel three times (zero,
+    0xA5A5A5A5, NaN); the outputs must be byte-identical to an unpoisoned
+    run.
+  - Add `SpirvDebug.AddLoopWatchdog` to every such build. It ends a runaway
+    loop at a limit and records which loop it was, instead of hanging the
+    GPU.
+  - `bitexact-check spvrun --poison` does all of this for any module, and
+    `poison-fixtures` checks that the method reports two broken shaders
+    (`shaders/poison`) and passes their control.
+  - [measured] A 1.2 MB application kernel (3805 such locals) passes on the
+    AMD iGPU and on lavapipe.
+  - The check covers the paths these inputs take, on the devices it runs on.
 - External devices so far [measured, external testers,
   `results/2026-11-30-round7-external.md`, `results/2026-11-30-round9-external-v3.md`]:
   - AMD with the LLPC compiler ("(LLPC)" in the driver info) **passes once
@@ -850,9 +867,9 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   AMD iGPU and lavapipe. It has 44 `DontInline` functions and 183 real calls.
   A watchdog on every loop back edge did not stop the hang, so the hang is
   not a runaway structured loop. Cause and workaround are open
-  (`results/2026-11-30-round10-nvidia-hang.md`). Until then, keep the call
-  graph of one dispatch small; a split of that kernel into several
-  kernels is being tested.
+  (`results/2026-11-30-round10-nvidia-hang.md`). [measured, one run] Split
+  into 13 smaller kernels, the same work passes on the 3080 Ti,
+  bit-identical. Keep the call graph of one dispatch small.
 
 ## Sources
 

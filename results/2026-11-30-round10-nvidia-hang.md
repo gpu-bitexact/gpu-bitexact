@@ -49,6 +49,9 @@ other applications on the same desktop.
   AMD (with the loop watchdog, 292 back edges each time) and with the last
   two on lavapipe. The module has one `OpUndef`, in the unused second
   component of a float2. Again this covers the path AMD and lavapipe take.
+  The same check is now in the library (`SpirvDebug`, `spvrun --poison`,
+  RULES §12); on AMD it gives the same counts
+  (`results/2026-12-01-round10-poison-amd.md`).
 - **Not a runaway structured loop.** Every back-edge block of all 305 loops
   was instrumented with a counter in a storage buffer. Past a limit the
   back edge branches to the loop's merge block instead, and the first loop
@@ -88,6 +91,22 @@ other applications on the same desktop.
     reference: a trace from the hanging device would show where execution
     left it.
   - It was not run on the 3080 Ti; see below.
+
+## Workaround that passed (2026-12-01)
+
+The application split the kernel into 13 smaller entry points, so that the
+last step makes no calls to large non-inlined functions inside branches.
+- The 3080 Ti ran the split version on the reproducing point once, one
+  dispatch per submission. It was bit-identical to the CPU reference, with
+  no TDR, and the 12 dispatches took 0.1–8.8 ms of GPU time each.
+- It is also bit-identical on AMD and lavapipe.
+
+That is one run. The split changed several things at once: the size of
+each kernel, the number of calls, the entry points, and the calls inside
+branches. It does not show which of them matters, so there is no audit
+rule. The control kernel has more calls inside branches than the hanging
+one, and so do the library's own `-DBX_AUDIT` builds, which run on the
+3080 Ti.
 
 ## Untested candidate
 

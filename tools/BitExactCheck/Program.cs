@@ -150,11 +150,45 @@ switch (cmd)
         {
             // --spv f --entry main --push f --bind 0=f,1=size:N --groups 1 --expect b:off:f --dump b:f --timeout-ms 20000; needs --device
             if (onlyDevice is null) { Console.Error.WriteLine("spvrun needs --device <index>"); return 2; }
-            Out("| module | device | pipeline build | result | GPU time | wall |");
-            Out("|---|---|---|---|---|---|");
             using var ctx = new VkContext(apis[^1], validation);
             using var dev = ctx.Open(onlyDevice.Value, new DeviceOptions(Int64Atomics: true));
+            if (opts.ContainsKey("poison"))
+            {
+                // --poison: uninitialised locals filled three ways, with the loop watchdog (RULES.md §12)
+                Out($"## Poison check: {Path.GetFileName(opts["spv"])} on {dev.Info.Name}");
+                Out();
+                Out(SpvRun.Poison(dev, opts, Console.WriteLine));
+                break;
+            }
+            Out("| module | device | pipeline build | result | GPU time | wall |");
+            Out("|---|---|---|---|---|---|");
             Out(SpvRun.Run(dev, opts, Console.WriteLine));
+            break;
+        }
+    case "poison-fixtures":
+        {
+            // shaders/poison: bad_* must be reported by the poison check, good_* must pass, on every device.
+            Out("## Poison check fixtures (shaders/poison): bad_* must be reported, good_* must pass");
+            Out();
+            using var ctx = new VkContext(apis[^1], validation);
+            var rows = new List<string>();
+            foreach (int i in DeviceIndices(ctx))
+            {
+                using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
+                foreach (var f in Directory.GetFiles(Path.Combine(Shaders.Dir, "poison"), "*.precise.spv").OrderBy(x => x))
+                {
+                    string n = Path.GetFileName(f);
+                    bool shouldPass = n.StartsWith("good_");
+                    var o = new Dictionary<string, string> { ["spv"] = f, ["bind"] = "0=size:64", ["timeout-ms"] = "20000" };
+                    SpvRun.Poison(dev, o, Console.WriteLine, false, out int problems);
+                    bool ok = (problems == 0) == shouldPass;
+                    Check.Expect(ok, $"poison-fixtures: {n} on {dev.Info.Name}: {problems} problem(s), expected {(shouldPass ? "none" : "some")}");
+                    rows.Add($"| {dev.Info.Name} | {n} | {(shouldPass ? "pass" : "reported")} | {(problems == 0 ? "pass" : $"reported ({problems})")}{(ok ? "" : " **UNEXPECTED**")} |");
+                }
+            }
+            Out("| device | fixture | expected | poison check |");
+            Out("|---|---|---|---|");
+            foreach (var r in rows) Out(r);
             break;
         }
     case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;

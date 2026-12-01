@@ -68,7 +68,7 @@ jobs:
       - name: spirv-val on every module and fixture
         run: |
           n=0
-          for f in shaders/bin/*.spv shaders/bin/audit/*.spv; do
+          for f in shaders/bin/*.spv shaders/bin/audit/*.spv shaders/bin/poison/*.spv; do
             spirv-val "$f" || { echo "invalid: $f"; n=$((n+1)); }
           done
           test "$n" -eq 0
@@ -81,6 +81,7 @@ jobs:
           path: |
             shaders/bin/*.spv
             shaders/bin/audit/
+            shaders/bin/poison/
             audit.md
 
   cpu-reference:
@@ -152,6 +153,7 @@ jobs:
           $X depressions --api 1.3 --sizes 10 --basins --out depressions.md
           $X spilltree --api 1.3 --sizes 10 --out spilltree.md
           $X erosion --api 1.3 --sizes 10:3 --basins --out erosion.md
+          $X poison-fixtures --api 1.3 --out poison.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

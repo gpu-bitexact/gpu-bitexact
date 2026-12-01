@@ -29,6 +29,12 @@ commit.
   runs, and `--dump` also writes the buffers after a lost device.
   `--repeat n` dispatches n times: lavapipe compiles the shader at the first
   dispatch, which can take minutes for a large module.
+- `SpirvDebug` (library): `PoisonLocals` fills uninitialised function
+  locals and `OpUndef` with zero, 0xA5A5A5A5 or NaN; `AddLoopWatchdog` ends
+  runaway loops at a limit and records which loop tripped. `spvrun --poison`
+  runs any module unpoisoned and three ways poisoned, all with the
+  watchdog, and requires identical buffers. `poison-fixtures` (also in the
+  lavapipe CI job) checks the method on `shaders/poison`. RULES §12.
 - Round 10: an application kernel that hangs on NVIDIA 610.74 (TDR), with
   what a loop watchdog and the driver statistics showed; open
   (`results/2026-11-30-round10-nvidia-hang.md`, RULES §13).

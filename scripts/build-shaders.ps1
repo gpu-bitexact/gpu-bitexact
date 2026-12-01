@@ -84,3 +84,15 @@ foreach ($f in Get-ChildItem (Join-Path $root 'shaders/audit/*.slang')) {
     }
 }
 Write-Host "built audit fixtures in $auditOut"
+
+# Poison check fixtures: tools/BitExactCheck `poison-fixtures` must report bad_*
+# (results that depend on uninitialised locals) and pass good_*.
+$poisonOut = Join-Path $out 'poison'
+New-Item -ItemType Directory -Force $poisonOut | Out-Null
+foreach ($f in Get-ChildItem (Join-Path $root 'shaders/poison/*.slang')) {
+    $spv = Join-Path $poisonOut "$($f.BaseName).precise.spv"
+    & $Slangc $f.FullName -I (Join-Path $root 'slang') -target spirv -fvk-use-entrypoint-name -fp-mode precise -o $spv
+    if ($LASTEXITCODE -ne 0) { throw "slangc failed for $($f.Name)" }
+    Add-SpirvRte -Path $spv
+}
+Write-Host "built poison fixtures in $poisonOut"
