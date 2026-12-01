@@ -873,8 +873,8 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   smaller kernels and run one dispatch per submission, the same work
   passes on the 3080 Ti, bit-identical to the CPU reference. That covers
   the hanging point, its 128² window, a 1032² window and the application's
-  8-window test case. Batched submission is not yet tested there. Keep
-  the call graph of one dispatch small.
+  8-window test case, and batches of up to 2 dispatches per submission
+  (larger batches not tested). Keep the call graph of one dispatch small.
 - **A timeout is not a hang, and it is not the end of the work.**
   - lavapipe compiles a shader at its first dispatch, not at pipeline
     creation. For a 1.2 MB module that took 38 s; the next dispatches took

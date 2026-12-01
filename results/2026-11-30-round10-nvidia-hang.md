@@ -105,8 +105,11 @@ last step makes no calls to large non-inlined functions inside branches.
     each.
   - The 1032² window took 147.6 ms.
 - It is also bit-identical on AMD and lavapipe.
-- Not yet run on the 3080 Ti: the split version batched into one
-  submission.
+- The application's default batching also passes on the 3080 Ti: one run
+  of the 1032² window, 146 dispatches in 128 submissions, bit-identical,
+  113.8 ms GPU time in total (117.4 ms with one dispatch per submission).
+  The GPU finished each dispatch before the next was submitted, so no
+  submission held more than 2 dispatches; larger batches are not covered.
 
 It is one configuration on one driver. The split changed several things at once: the size of
 each kernel, the number of calls, the entry points, and the calls inside
