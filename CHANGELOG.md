@@ -29,6 +29,11 @@ commit.
   runs, and `--dump` also writes the buffers after a lost device.
   `--repeat n` dispatches n times: lavapipe compiles the shader at the first
   dispatch, which can take minutes for a large module.
+- `GpuDevice.DispatchInspection`: a fence timeout throws
+  `TimeoutException` and marks the device `Abandoned`. Its buffers, pools
+  and the device are then not freed, because the dispatch may still be
+  writing them (use after free, 0xC0000005 on lavapipe and AMD). RULES §13:
+  lavapipe compiles at the first dispatch.
 - `SpirvDebug` (library): `PoisonLocals` fills uninitialised function
   locals and `OpUndef` with zero, 0xA5A5A5A5 or NaN; `AddLoopWatchdog` ends
   runaway loops at a limit and records which loop tripped. `spvrun --poison`

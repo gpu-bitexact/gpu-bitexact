@@ -870,6 +870,17 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   (`results/2026-11-30-round10-nvidia-hang.md`). [measured, one run] Split
   into 13 smaller kernels, the same work passes on the 3080 Ti,
   bit-identical. Keep the call graph of one dispatch small.
+- **A timeout is not a hang, and it is not the end of the work.**
+  - lavapipe compiles a shader at its first dispatch, not at pipeline
+    creation. For a 1.2 MB module that took 38 s; the next dispatches took
+    16.6 ms and 0.12 ms. Warm up with one dispatch, or give the first one
+    minutes, before calling anything on lavapipe a hang. [measured]
+  - After a fence wait times out, the dispatch can still be running. Do not
+    free its buffers, descriptor pools or fences, and do not destroy the
+    device: freeing them crashed the process with 0xC0000005 on lavapipe
+    and on AMD [measured, application line].
+  - `GpuDevice.DispatchInspection` marks the device `Abandoned` on a
+    timeout, and from then on leaves everything to process exit.
 
 ## Sources
 

@@ -192,6 +192,7 @@ public static class SpvRun
                 log($"  poison {name}: {status}, {edges} back edges, {(tripped == 0 ? "no trip" : "tripped")}, {same}");
             }
             finally { foreach (var b in buffers.Values) b.Dispose(); }
+            if (dev.Abandoned) { sb.AppendLine("| (stopped: a dispatch timed out, the device is abandoned) | | | | | | |"); bad++; break; }
         }
         sb.AppendLine();
         sb.AppendLine(bad == 0 ? "No dependence on uninitialised locals, no runaway loop." : $"**{bad} problem(s).**");

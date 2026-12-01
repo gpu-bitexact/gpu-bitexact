@@ -221,6 +221,8 @@ public sealed unsafe class GpuBuffer : IDisposable
 
     public void Dispose()
     {
+        // Work that timed out may still write this buffer: leave it to process exit.
+        if (Owner is { Abandoned: true }) return;
         if (Owner is not null) { Owner.AllocatedBytes -= AllocSize; Owner = null; }
         if (Mapped != null) vkUnmapMemory(_device, Memory);
         vkDestroyBuffer(_device, Handle, 0);
@@ -755,7 +757,8 @@ public sealed unsafe partial class GpuDevice : IDisposable
     /// push constants from offset 0. Waits at most <paramref name="timeoutMs"/>
     /// for the fence. Returns the GPU time in microseconds (NaN without
     /// timestamps) or throws with the VkResult (a lost device is
-    /// VK_ERROR_DEVICE_LOST, -4; a timeout is VK_TIMEOUT, 2). With
+    /// VK_ERROR_DEVICE_LOST, -4; a timeout, VK_TIMEOUT, throws TimeoutException
+    /// and sets <see cref="Abandoned"/>). With
     /// <paramref name="whileWaiting"/>, the fence is polled every 5 ms and the
     /// callback runs between polls (and once after the wait).
     /// </summary>
@@ -823,6 +826,13 @@ public sealed unsafe partial class GpuDevice : IDisposable
                 while ((r = vkWaitForFences(_device, 1, &fence, 1, 5_000_000UL)) == 2 && t.ElapsedMilliseconds < timeoutMs) whileWaiting();
                 whileWaiting();
             }
+            if (r == 2)
+            {
+                // VK_TIMEOUT: the dispatch may still be running (lavapipe, or a GPU before its
+                // TDR). Nothing it can touch may be freed: see Abandoned.
+                Abandoned = true;
+                throw new TimeoutException($"vkWaitForFences returned {r} (VK_TIMEOUT) after {timeoutMs} ms; device abandoned");
+            }
             if (r != 0) throw new InvalidOperationException($"vkWaitForFences returned {r}");
             if (!ts) return double.NaN;
             var stamps = new ulong[2];
@@ -833,8 +843,11 @@ public sealed unsafe partial class GpuDevice : IDisposable
         }
         finally
         {
-            if (fence != 0) vkDestroyFence(_device, fence, 0);
-            vkDestroyDescriptorPool(_device, pool, 0);
+            if (!Abandoned)
+            {
+                if (fence != 0) vkDestroyFence(_device, fence, 0);
+                vkDestroyDescriptorPool(_device, pool, 0);
+            }
         }
     }
 
@@ -1000,8 +1013,18 @@ public sealed unsafe partial class GpuDevice : IDisposable
         return us;
     }
 
+    /// <summary>
+    /// True after a dispatch timed out (<see cref="DispatchInspection"/>): work may
+    /// still be running and writing its buffers, so this device and its buffers
+    /// are no longer freed (Dispose leaves them to process exit). Freeing them
+    /// while the driver still writes crashes the process (0xC0000005 seen on
+    /// lavapipe and AMD). Open a new device after a timeout.
+    /// </summary>
+    public bool Abandoned { get; private set; }
+
     public void Dispose()
     {
+        if (Abandoned) return;
         vkDeviceWaitIdle(_device);
         foreach (var l in _openLanes.ToArray()) l.Dispose();
         _dummy.Dispose();
