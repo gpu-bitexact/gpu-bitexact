@@ -736,7 +736,9 @@ Rules can be broken by a driver update. Ship a self-test:
     `poison-fixtures` checks that the method reports two broken shaders
     (`shaders/poison`) and passes their control.
   - [measured] A 1.2 MB application kernel (3805 such locals) passes on the
-    AMD iGPU and on lavapipe.
+    AMD iGPU with all three patterns, and on lavapipe with 0xA5A5A5A5 and NaN
+    (without the watchdog: with it, lavapipe's first-dispatch compile of the
+    module took more than 10 minutes).
   - The check covers the paths these inputs take, on the devices it runs on.
 - External devices so far [measured, external testers,
   `results/2026-11-30-round7-external.md`, `results/2026-11-30-round9-external-v3.md`]:
