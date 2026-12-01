@@ -42,6 +42,13 @@ other applications on the same desktop.
   and not reads of uninitialised memory. So far nothing points at the
   kernel rather than the NVIDIA driver, and nothing proves the driver wrong
   either.
+- **No dependence on uninitialised locals (2026-12-01).** Every
+  function-local variable without an initializer (3805) was filled with a
+  pattern at function entry: all zero, 0xA5A5A5A5 in every word, or float NaN
+  (integers 0x7FFFFFFF). The output stays bit-identical with each pattern on
+  AMD (with the loop watchdog, 292 back edges each time) and with the last
+  two on lavapipe. The module has one `OpUndef`, in the unused second
+  component of a float2. Again this covers the path AMD and lavapipe take.
 - **Not a runaway structured loop.** Every back-edge block of all 305 loops
   was instrumented with a counter in a storage buffer. Past a limit the
   back edge branches to the loop's merge block instead, and the first loop
