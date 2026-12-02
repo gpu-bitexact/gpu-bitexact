@@ -68,12 +68,14 @@ jobs:
       - name: spirv-val on every module and fixture
         run: |
           n=0
-          for f in shaders/bin/*.spv shaders/bin/audit/*.spv shaders/bin/poison/*.spv; do
+          for f in shaders/bin/*.spv shaders/bin/audit/*.spv shaders/bin/poison/*.spv shaders/bin/size/*.spv; do
             spirv-val "$f" || { echo "invalid: $f"; n=$((n+1)); }
           done
           test "$n" -eq 0
       - name: Whitelist audit (modules must pass, bad samples must be rejected)
         run: dotnet run --project tools/BitExactCheck -c Release -- audit --out audit.md
+      - name: Entry-point sizes after full inlining (size fixture read right, 4 MiB limit)
+        run: dotnet run --project tools/BitExactCheck -c Release -- spvstats --out spvstats.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -82,7 +84,9 @@ jobs:
             shaders/bin/*.spv
             shaders/bin/audit/
             shaders/bin/poison/
+            shaders/bin/size/
             audit.md
+            spvstats.md
 
   cpu-reference:
     name: CPU reference vs Slang CPU target
@@ -155,6 +159,7 @@ jobs:
           $X erosion --api 1.3 --sizes 10:3 --basins --out erosion.md
           $X poison-fixtures --api 1.3 --out poison.md
           $X basinext --api 1.3 --sizes 6,9 --dll none --out basinext.md
+          $X spvstats --api 1.3 --device 0 --compile --spv shaders/bin/size/copies.precise.spv --out spvstats-compile.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

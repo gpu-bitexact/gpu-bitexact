@@ -327,6 +327,20 @@ The harness has these commands:
   include GPU-driven rows.
 - `cputerrain`, `slangcpu`: CPU paths.
 - `features`, `fmaprobe`, `detulp`, `logulp`, `audit`: device and accuracy checks.
+- `spvstats`: the size of each entry point after full inlining, and the
+  functions that make it large (RULES.md §13).
+  - `--spv a.spv,b.spv`; without it, the repository's modules and a fixture
+    that must be read right.
+  - An entry point above `--fail-mb` (default 4 MiB) fails the check; above
+    `--warn-mb` (default 2 MiB) it is marked.
+  - Build with `slangc -g` to see code that slangc already inlined, by
+    function and source line. Without `-g` only real calls are visible.
+  - `--compile --device <i>` also times each entry point: pipeline creation
+    plus one dispatch of zero work groups, which runs nothing but makes
+    lavapipe compile. Use lavapipe: the AMD driver keeps its own cache, so it
+    measures a module only the first time it sees it.
+  - `--write-code-only <dir>` writes each module without debug information.
+    `--compile` builds that form.
 - `transfer`: copies, submission costs, queue overlap, background compute
   against a frame-like load, resident pipeline, stitching round trip,
   device memory per cell, point queries (`--parts`, `--sizes`, `--steps`).

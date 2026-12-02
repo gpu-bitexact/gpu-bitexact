@@ -875,6 +875,30 @@ fast enough to use inside an application. Numbers are from REPORT.md round 6
   the hanging point, its 128² window, a 1032² window and the application's
   8-window test case, and batches of up to 2 dispatches per submission
   (larger batches not tested). Keep the call graph of one dispatch small.
+- **Keep each entry point small after full inlining.** Drivers compile one
+  entry point at a time and inline its calls. slangc 2026.17 already inlines
+  every function not marked `[noinline]`. So every use of a function adds a
+  copy of its body to the entry point's SPIR-V.
+  - [measured, application line] On NVIDIA 610.74, `vkCreateComputePipelines`
+    crashed the process with an access violation (0xC0000005) inside the
+    driver. The entry point was 8.9 MB of SPIR-V, with one large sampling
+    function inlined 5 times. Called once from a loop instead, it was
+    1.98 MB and built. lavapipe took 40–70 s to compile the 8.9 MB version.
+  - [measured] This repository's largest entry point, `madtie` `m_line256`
+    (1.2 MB), builds on the RTX 3080 Ti, the AMD iGPU and lavapipe. lavapipe
+    compiles it in 15–21 s.
+  - Where the limit lies between those sizes is not known. `bitexact-check
+    spvstats` fails an entry point above 4 MiB after full inlining and marks
+    one above 2 MiB. It lists the functions with the most code: real calls
+    by their number of call paths, and, in a `slangc -g` build, inlined code
+    by function and source line.
+  - To shrink an entry point, call a large function once, from a loop over
+    its inputs, instead of once per input. Or split the entry point (above).
+  - [measured] Do not ship modules built with `slangc -g`. The AMD driver
+    (26.11.2) crashed with 0xC0000005 creating a pipeline from one. Removing
+    either the NonSemantic debug information or the OpSource and OpString
+    instructions avoided it. `spvstats --write-code-only` writes the module
+    without both.
 - **A timeout is not a hang, and it is not the end of the work.**
   - lavapipe compiles a shader at its first dispatch, not at pipeline
     creation. For a 1.2 MB module that took 38 s; the next dispatches took

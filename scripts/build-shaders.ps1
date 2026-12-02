@@ -85,6 +85,20 @@ foreach ($f in Get-ChildItem (Join-Path $root 'shaders/audit/*.slang')) {
 }
 Write-Host "built audit fixtures in $auditOut"
 
+# Size fixture: tools/BitExactCheck `spvstats` must find the function that is
+# inlined or called five times; built without and with debug info (-g).
+$sizeOut = Join-Path $out 'size'
+New-Item -ItemType Directory -Force $sizeOut | Out-Null
+foreach ($g in @('', '-g')) {
+    $spv = Join-Path $sizeOut "copies.precise$g.spv"
+    $args = @((Join-Path $root 'shaders/size/copies.slang'), '-target', 'spirv', '-fvk-use-entrypoint-name', '-fp-mode', 'precise', '-o', $spv)
+    if ($g) { $args += '-g' }
+    & $Slangc @args
+    if ($LASTEXITCODE -ne 0) { throw "slangc failed for size/copies$g" }
+    Add-SpirvRte -Path $spv
+}
+Write-Host "built size fixtures in $sizeOut"
+
 # Poison check fixtures: tools/BitExactCheck `poison-fixtures` must report bad_*
 # (results that depend on uninitialised locals) and pass good_*.
 $poisonOut = Join-Path $out 'poison'

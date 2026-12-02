@@ -7,6 +7,22 @@ commit.
 
 ## Unreleased
 
+- `SpirvStats` (C#) and `bitexact-check spvstats`: the size of each entry
+  point after full inlining (each function times its call paths), and the
+  functions with the most code. Real calls are counted by call path; code
+  slangc already inlined is found through `-g` debug info, by function and
+  source line. Copies of inlined code are a lower bound, because slangc
+  does not give every inlined call its own record. Code sizes exclude debug
+  instructions and constants only they use, so `-g` and plain builds measure
+  the same. Above 4 MiB is a failed check, above 2 MiB a warning.
+  `--compile --device i` times pipeline creation plus a zero-group dispatch
+  of the module without debug info (`SpirvStats.CodeOnly`). Fixture
+  `shaders/size/copies.slang`, built plain and with `-g`. In the CI shaders
+  job, and with `--compile` in the lavapipe job.
+- RULES §13: keep each entry point small after full inlining. Records the
+  NVIDIA 610.74 crash in `vkCreateComputePipelines` on an 8.9 MB entry point
+  (application line) and lavapipe compile times. Also records that AMD
+  26.11.2 crashes building a `slangc -g` module.
 - Test tools turn the drivers' on-disk shader caches off by default:
   `DriverShaderCache` (C#), the harness and the C# self-test take
   `--driver-cache off|keep|<dir>`, and the C++ self-test takes

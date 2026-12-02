@@ -20,6 +20,7 @@ using BitExactCheck;
 //   cputerrain  the depression pipeline on the CPU: Slang DLL, lavapipe, C#
 //   transfer    GPU <-> CPU communication: copies, submissions, queues, frames,
 //               resident pipeline, stitching round trip, memory per cell, point queries
+//   spvstats    entry-point size after full inlining, what makes it large (--compile times it)
 //   all         info, cpu, probe, compare, bench, slangcpu, prims
 //
 // Options: --api 1.3,1.4   --device <index>   --out <file.md>   --validation
@@ -192,7 +193,25 @@ switch (cmd)
             foreach (var r in rows) Out(r);
             break;
         }
-    case "detulp": Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
+    case "spvstats":
+        {
+            // --spv a,b --entry x --top 5 --warn-mb 2 --fail-mb 4 --compile (needs --device)
+            Out("## SPIR-V size per entry point after full inlining");
+            Out();
+            VkContext? sctx = null;
+            Out(SpvStatsCmd.Run(opts, () =>
+            {
+                if (onlyDevice is null) throw new ArgumentException("spvstats --compile needs --device <index>");
+                sctx = new VkContext(apis[^1], validation);
+                var d = sctx.Open(onlyDevice.Value, new DeviceOptions(Int64Atomics: true, ShaderFma: sctx.Devices[onlyDevice.Value].ShaderFmaFloat32));
+                Out($"Compile times on {d.Info.Name}: pipeline creation plus one dispatch of zero work groups.");
+                Out();
+                return d;
+            }, Console.WriteLine));
+            sctx?.Dispose();
+            break;
+        }
+    case "detulp":Out("## det tier: error over all 2^32 inputs (CPU mirror)"); Out(); Out(ExhaustiveRun.DetUlp(Console.WriteLine)); break;
     case "all": Info(); Cpu(); Probe(); Compare(); Bench(); SlangCpu(); Prims(); break;
     default: Console.Error.WriteLine($"unknown command '{cmd}'"); return 2;
 }
