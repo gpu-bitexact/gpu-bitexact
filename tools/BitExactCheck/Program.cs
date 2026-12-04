@@ -6,6 +6,7 @@ using BitExactCheck;
 // bitexact-check: cross-vendor bit-exactness harness.
 //
 //   info        list devices for each API version; lint the SPIR-V variants
+//   devopen     create and destroy each device once, no shader (first step on a new machine)
 //   cpu         CPU-only checks (JIT contraction, soft div/sqrt vs IEEE, accuracy)
 //   compare     run every test kernel on every device / API version / variant
 //   bench       per-dispatch GPU time, NoContraction on/off, soft vs hardware
@@ -78,6 +79,7 @@ switch (cmd)
     case "erosion": ErosionCmd(); break;
     case "cputerrain": CpuTerrainCmd(); break;
     case "features": Features(); break;
+    case "devopen": DevOpen(); break;
     case "fmaprobe": FmaProbe(); break;
     case "logulp": Out("## Table log vs rational log: all positive normal inputs"); Out(); Out(CpuChecks.LogUlpExhaustive(Console.WriteLine)); break;
     case "spilltree": SpillTreeCmd(); break;
@@ -588,6 +590,26 @@ void Features()
     using var ctx = new VkContext(apis[^1], validation);
     foreach (var d in ctx.Devices)
         Out($"| {d.Name} | {Vk.VersionString(d.ApiVersion)} | {d.Extensions.Contains("VK_KHR_shader_fma")} | {d.ShaderFmaFloat32} | {d.ShaderInt64} | {d.BufferInt64Atomics} | {d.Extensions.Contains("VK_KHR_shader_float_controls2")} | {d.DenormPreserveF32} | {d.DenormFlushToZeroF32} | {d.RoundingRteF32} | {d.SignedZeroInfNanPreserveF32} |");
+    Out();
+}
+
+// The smallest test of a new device: create it and destroy it once, no shader.
+void DevOpen()
+{
+    Out("## Device create and destroy (no shader)");
+    Out();
+    Out("| device | driver | create ms | destroy ms |");
+    Out("|---|---|---|---|");
+    using var ctx = new VkContext(apis[^1], validation);
+    foreach (int i in DeviceIndices(ctx))
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: ctx.Devices[i].BufferInt64Atomics));
+        double create = sw.Elapsed.TotalMilliseconds;
+        sw.Restart();
+        dev.Dispose();
+        Out($"| {ctx.Devices[i].Name} | {ctx.Devices[i].DriverName} {ctx.Devices[i].DriverInfo} | {create:F1} | {sw.Elapsed.TotalMilliseconds:F1} |");
+    }
     Out();
 }
 

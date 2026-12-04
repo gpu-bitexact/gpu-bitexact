@@ -33,6 +33,14 @@ vendors, plus a software Vulkan driver and the CPU:
 | Mesa lavapipe 26.3.1 (llvmpipe) | CPU, software | Mesa 26.3.1 | 1.4.363 |
 | CPU reference | .NET 10 (C#) and the same Slang compiled for the CPU | | |
 
+A second machine (round 13) added two more GPUs, for a subset of the checks
+(columns on the right below):
+
+| device | type | driver | Vulkan |
+|---|---|---|---|
+| NVIDIA GeForce RTX 5070 Ti (Blackwell) | discrete | 616.64 | 1.4.351 |
+| Intel Graphics (Core Ultra 7 270K Plus) | integrated | 101.8331 | 1.4.328 |
+
 The method is simple to state:
 
 - use only operations whose result Vulkan defines exactly (`+ − ×`,
@@ -53,22 +61,28 @@ is in [RULES.md](RULES.md). Raw output is in [`results/`](results).
 "=" means every output bit-identical to the CPU reference. "not run" means
 the test was not run on that device.
 
-| what | RTX 3080 Ti | AMD iGPU | lavapipe |
-|---|---|---|---|
-| PCG hashes, value and gradient noise, 8-octave fBm (float and fixed-point) | = | = | = |
-| `softDiv`, `softSqrt`, `softSin`, `softExp2`: all 2^32 inputs | = | = | not run |
-| fast exact division and sqrt, exp, log, atan2, pow (typical and random bits) | = | = | = |
-| `det` tier: reciprocal, division, sqrt, rsqrt, all 2^32 inputs | = | = | not run |
-| table log/log2/pow (≤ 1 ulp), all 2^32 inputs | = | = | not run |
-| fixed-tree reduction, prefix sum, stable radix sort | = | = | = |
-| flow accumulation by pointer jumping, 1024² and 4096² | = | = | = |
-| depression fill, flats, lakes, outlets, catchments, 1024² and 4096² | = | = | = (1024²) |
-| depression fill by basin merging, flat distances by breadth-first search | = | = | = (1024²) |
-| chunks in any size and order | = | = | = |
-| implicit stream-power erosion step | = | = | = (1024²) |
-| lake spill tree and nested depressions | = | = | not run |
-| sediment deposition (fixed-point sums, fixed Jacobi rounds) | = | = | not run |
-| start-up self-test | YES | YES | PASS, software (not evidence for GPUs) |
+| what | RTX 3080 Ti | AMD iGPU | lavapipe | RTX 5070 Ti | Intel iGPU |
+|---|---|---|---|---|---|
+| PCG hashes, value and gradient noise, 8-octave fBm (float and fixed-point) | = | = | = | = | = |
+| `softDiv`, `softSqrt`, `softSin`, `softExp2`: all 2^32 inputs | = | = | sqrt, sin, exp2: = (round 13) | sqrt, sin, exp2: = | sqrt, sin, exp2: = |
+| fast exact division and sqrt, exp, log, atan2, pow (typical and random bits) | = | = | = | division and sqrt: = on all 2^32 inputs (audit build†) | division and sqrt: = on all 2^32 inputs |
+| `det` tier: reciprocal, division, sqrt, rsqrt, all 2^32 inputs | = | = | not run | not run | not run |
+| table log/log2/pow (≤ 1 ulp), all 2^32 inputs | = | = | not run | not run | not run |
+| fixed-tree reduction, prefix sum, stable radix sort | = | = | = | not run | not run |
+| flow accumulation by pointer jumping, 1024² and 4096² | = | = | = | = (1024²) | = (1024²) |
+| depression fill, flats, lakes, outlets, catchments, 1024² and 4096² | = | = | = (1024²) | = (1024²) | = (1024²) |
+| depression fill by basin merging, flat distances by breadth-first search | = | = | = (1024²) | = (1024²) | = (1024²) |
+| chunks in any size and order | = | = | = | not run | not run |
+| implicit stream-power erosion step | = | = | = (1024²) | = (1024², audit build†) | = (1024²) |
+| lake spill tree and nested depressions | = | = | = (1024², round 13) | = (1024²) | = (1024²) |
+| sediment deposition (fixed-point sums, fixed Jacobi rounds) | = | = | not run | not run | not run |
+| integer 3D fields (`bx_field`), 2^30 inputs | = | = | = | = | = |
+| start-up self-test | YES | YES | PASS, software (not evidence for GPUs) | YES (audit build†) | YES |
+
+† On the RTX 5070 Ti (616.64) the driver's compiler crashes on hardware
+division inlined into a module that declares RoundingModeRTE. Building with
+`-DBX_AUDIT` keeps the division estimate out of line and avoids the crash.
+The bits are the same ([REPORT.md](REPORT.md), round 13).
 
 What is **not** bit-exact, measured on the same devices:
 

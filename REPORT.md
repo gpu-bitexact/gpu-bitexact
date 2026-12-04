@@ -1,3 +1,76 @@
+# Report, round 13 (2026-12-04): a second machine, Blackwell and Intel
+
+**Answer.** A second machine adds an RTX 5070 Ti (Blackwell, 616.64) and an
+integrated Intel GPU (101.8331, a third GPU vendor), plus its own lavapipe.
+The suite ran on lavapipe first, then on the two GPUs, and every output is
+bit-identical to the CPU reference on all three:
+
+- the probe;
+- softSqrt, softSin, softExp2, softDivFast, softSqrtFast, softDivNormal,
+  softDivRcp, gradNoise3Q and fbm3Q, each on all 2^32 inputs;
+- the 1024² terrain pipeline: fill, flats, lakes, spill tree, the basin
+  library, erosion, GPU-driven loops;
+- the R12 integer fields on 2^30 inputs.
+
+One new failure, not in the bits: the 5070 Ti driver's shader compiler crashes
+on hardware division in a module that declares RoundingModeRTE. Data:
+[results](results/2026-12-04-round13-remote.md).
+
+| device | driver | Vulkan | probe (RTE) | 2^32 sets | terrain 1024² | fields 2^30 |
+|---|---|---|---|---|---|---|
+| RTX 3080 Ti (Ampere, first machine) | 610.74 | 1.4.341 | PASS | = | = | = |
+| Radeon integrated (RDNA2, first machine) | 26.11.2 | 1.4.315 | PASS | = | = | = |
+| RTX 5070 Ti (Blackwell) | 616.64 | 1.4.351 | PASS (audit build) | = (division sets: audit build) | = (erosion, GPU-driven: audit build) | = |
+| Intel Graphics (Arrow Lake, 0x7D67) | 101.8331 | 1.4.328 | PASS | = | = | = |
+| lavapipe 26.3.1 (second machine) | Mesa 26.3.1 | 1.4.363 | PASS | = | = | = |
+
+## R13.1 Intel: the third vendor passes
+
+- **Probe.** It passes with RoundingModeRTE declared. Round 7's Intel UHD
+  (Tiger Lake) failed fBm 3/64 with modules that declared no float
+  controls. The `default` control (contraction allowed, no RTE) still fails
+  here, in 4 lanes: contraction 22/64, fBm 40/64, softmath 58/64, integer
+  44/64.
+- **No 64-bit atomics on shared memory** (`shaderSharedInt64Atomics` = false).
+  The library does not need them: no module declares a 64-bit Workgroup
+  pointer, and its 64-bit atomics are all on buffers, which Intel supports.
+- **A coarser division estimate.** Hardware `a / b` is too far off for
+  softDivFast's one-step correction on 1,689,817 of 2^32 inputs (lavapipe
+  and NVIDIA: 0). softDivFast then takes its exact slow path, and the result
+  is still exact. That path had only been reached in CPU tests before.
+- **Hardware sqrt** is not correctly rounded: 174,179,357 inputs are 1 ulp
+  off. The library does not use it.
+
+## R13.2 RTX 5070 Ti: compiler crash on division with RTE
+
+`vkCreateComputePipelines` stops the process with 0x80000003 (a
+breakpoint). There is no TDR, and the card keeps working. The crash needs
+one fp32 `a / b` inlined into an entry point that declares RoundingModeRTE
+32:
+
+- without RTE, the same division builds;
+- inside a DontInline function, the same division builds;
+- sqrt builds either way.
+
+With RTE, NVIDIA makes `a / b` correctly rounded (R7.4).
+
+28 of the 173 entry points in the precise modules crash it, and every one
+of them divides. The audit build (`-DBX_AUDIT`) keeps `hwDivEstimate` out of
+line, and with it 18 of the 28 build. The other 10 divide in hardware on
+purpose: they are tests, not library code. Applications that target this
+driver should build with `-DBX_AUDIT`. The bits are the same, but NVIDIA
+honours the call, and softDivFast becomes about 3.7 times slower.
+
+The probe never reached its `default (lint off)` row on this card. That row
+adds RTE to a module that divides inline.
+
+## R13.3 Harness
+
+`bitexact-check devopen` creates each device and destroys it once, with no
+shader: the first step on a new machine. On the second machine the
+harness and the SPIR-V were copied from the first one, so every device ran
+the same bytes.
+
 # Report, round 12 (2026-12-04): integer 3D fields for material per cell
 
 **Answer.** A new module, `bx_field` (library 0.12.0), decides from an

@@ -107,6 +107,18 @@ without NoContraction "a + b - a may be implemented as b", and that with it
   - Self-test v3, which ships RTE, passes on both LLPC devices (880M
     25.12.1, RX 9070 XT 26.11.2); its no-float-controls control still fails
     the same entry (§12).
+  - [measured, RTX 5070 Ti, 616.64] With RTE declared, one fp32 `a / b`
+    inlined into the entry point crashes the driver's compiler. The process
+    exits with 0x80000003 in `vkCreateComputePipelines`; there is no TDR,
+    and the card keeps working. The same division compiles without RTE, or
+    inside a DontInline function. sqrt is not affected.
+  - So for this driver, build with `-DBX_AUDIT`. That keeps
+    `hwDivEstimate` and `hwSqrtEstimate` out of line. The bits are the same
+    (round 13: all 2^32 inputs of every soft division), but on NVIDIA a real
+    call makes softDivFast about 3.7× slower.
+  - Before shipping a module to a new driver, compile it there first:
+    `spvstats --compile` creates each entry point's pipeline and dispatches
+    zero work groups (results/2026-12-04-round13-remote.md).
 - **Also declare `DenormPreserve 32` where the device reports
   `shaderDenormPreserveFloat32`.** Patch it in at load time:
   `SpirvPatch.ForDevice(spirv, device.Info)` (or `AddDenormPreserve`), as

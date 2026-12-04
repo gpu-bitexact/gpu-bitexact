@@ -5,6 +5,17 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
+## Unreleased (round 13, 2026-12-04)
+
+The library is unchanged (0.12.0).
+
+- Measured on a second machine: RTX 5070 Ti (Blackwell, 616.64) and an
+  Intel integrated GPU (101.8331). All bit-identical. On the 5070 Ti, build
+  with `-DBX_AUDIT`: its compiler crashes on inlined division in modules
+  that declare RoundingModeRTE (RULES.md §2, REPORT.md round 13).
+- Harness: command `devopen` (create and destroy each device once, no
+  shader).
+
 ## 0.12.0 (2026-12-04)
 
 New module; the output of every existing function is unchanged.
