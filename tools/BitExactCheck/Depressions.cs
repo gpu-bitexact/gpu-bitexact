@@ -34,6 +34,16 @@ public sealed partial class Depressions : IDisposable
     /// <summary>RunGpu records the whole pipeline GPU-driven (DepressionsGpuDriven.cs):
     /// Borůvka, active tiles, hooking, one submission.</summary>
     public bool GpuDriven;
+    /// <summary>Kernel of the first breadth-first frontier: fd_init, or fd_init_f
+    /// (only sources with an equal-W neighbour, aggregated per workgroup).</summary>
+    public string FlatInitKernel = DefaultFlatInit;
+    /// <summary>Process-wide defaults (--flat-init, --edges): run the other commands with a variant.</summary>
+    public static string DefaultFlatInit = "fd_init", DefaultEdges = "bn_edges";
+    public static uint DefaultEdgeBits;
+    /// <summary>Basin-merging edge kernel: bn_edges, or bn_edges_pa (BX_PRUNE with
+    /// atomic loads); <see cref="EdgeModeBits"/> is or-ed into its mode (8 = BX_PRUNE).</summary>
+    public string EdgesKernel = DefaultEdges;
+    public uint EdgeModeBits = DefaultEdgeBits;
 
     public Depressions(GpuDevice dev)
     {
@@ -205,7 +215,7 @@ public sealed partial class Depressions : IDisposable
         {
             _ctl.AsSpan<uint>()[3] = 0;
             steps.Add(new(Bn("bn_cache"), [cb, bs, cc, sl], pc, gN));
-            steps.Add(new(Bn("bn_edges"), [edgeKeys ?? hk, cc, outlets, sl], pc, g));
+            steps.Add(new(Bn(EdgesKernel), [edgeKeys ?? hk, cc, outlets, sl], new KernelParams((uint)n, mode | EdgeModeBits, 0, (uint)log2W), g));
             steps.Add(new(Bn("bn_hook"), [sl, cc, pA, _ctl], pc, gN));
             Run(steps);
             if (_ctl.AsSpan<uint>()[3] == 0) break;
@@ -246,7 +256,7 @@ public sealed partial class Depressions : IDisposable
         }
         GpuBuffer cur = _fdTemps[0], nxt = _fdTemps[1], ctl = _fdTemps[2];
         var pc = new KernelParams((uint)n, 0, 0, (uint)log2W);
-        var steps = new List<GpuDevice.Step> { Fill(cur, 1, 0), new(Bn("fd_init"), [W, dist, cur], pc, Groups(n)) };
+        var steps = new List<GpuDevice.Step> { Fill(cur, 1, 0), new(Bn(FlatInitKernel), [W, dist, cur], pc, Groups(n)) };
         int level = 0;
         while (true)
         {

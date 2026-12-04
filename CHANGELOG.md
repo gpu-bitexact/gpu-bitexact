@@ -7,6 +7,25 @@ commit.
 
 ## Unreleased
 
+- Round 11 probes (results/2026-12-04-round11-probes.md). All bit-identical;
+  the existing functions are unchanged.
+  - `bx_basins`: `bxFlatInitFiltered` and kernel `fd_init_f`. The first BFS
+    frontier holds only cells with a source and an equal neighbour, and is
+    aggregated per workgroup.
+  - `bx_basins`: edge pruning flags `BX_PRUNE` (high word) and `BX_PRUNE64`
+    (whole slot), `IWords.atomicLoad64`, and kernels `bn_edges_pa` (32-bit
+    `OpAtomicLoad`) and `bn_edges_pa64` (64-bit `OpAtomicLoad`).
+    `bxBasinEdgesEx` takes the slots as a second `IWords` type.
+  - `bx_noise`: `gradNoise3QLean` and `fbm3QLean`, which flush only at the
+    last lerp level. C#: `FixedNoise.GradNoise3QLean` and `Fbm3QLean`.
+  - `bx_softmath`: `rcpEstEstrin5`, `softDivDetE` (q0 from `rcpEstEstrin5`,
+    one correction of up to 3 ulp) and `softDivNormalM` (24-bit factors).
+  - Harness: command `r11`, exhaustive sets `noiseq` and `ddete`, options
+    `--flat-init` and `--edges`, and an audit row for the new kernels.
+- RULES §5: drop a subnormal flush only with an interval argument and an
+  exhaustive check on a flushing device. §7: pruning an atomic min needs a
+  load that cannot tear below the slot.
+
 - `SpirvStats` (C#) and `bitexact-check spvstats`: the size of each entry
   point after full inlining (each function times its call paths), and the
   functions with the most code. Real calls are counted by call path; code

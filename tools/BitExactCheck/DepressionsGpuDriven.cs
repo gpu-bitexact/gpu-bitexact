@@ -90,7 +90,7 @@ public sealed partial class Depressions
         for (int r = 0; r < rounds; r++)
         {
             steps.Add(new(Bn("bn_cache"), [cb, bs, cc, sl], pc, 0, cO));
-            steps.Add(new(Bn("bn_edges"), [hk, cc, null, sl], pc, 0, cO));
+            steps.Add(new(Bn(EdgesKernel), [hk, cc, null, sl], pc with { Iters = pc.Iters | EdgeModeBits }, 0, cO));
             steps.Add(new(Bn("bn_hook"), [sl, cc, pA, cO], pc, 0, cO));
             steps.Add(Loop(cO, gN, 0, last: r == rounds - 1));     // no hook: done
             steps.Add(new(Bn("bn_mutual"), [pA, pB, mst], pc, 0, cO));

@@ -317,7 +317,12 @@ dotnet run --project tools/BitExactCheck -c Release -- all --out results/mine.md
 
 The harness has these commands:
 
-- `exhaustive`: all 2^32 inputs (`--set unary,fast,divn,det,transc`).
+- `exhaustive`: all 2^32 inputs (`--set unary,fast,divn,det,transc`;
+  `noiseq,ddete` for the round 11 probes).
+- `r11`: the round 11 probes (`--probes ab` filtered first frontier and
+  pruned Borůvka edges; `cd` GPU benches; `CD` CPU-only reproductions).
+  `--flat-init fd_init_f` and `--edges plain|pa|pa64|none` select those
+  kernels in `depressions --basins` and `spilltree`.
 - `prims` and `flowprof`: primitives and flow accumulation.
 - `depressions`, `chunks`, `erosion`: the terrain steps. `--basins` adds basin
   merging and BFS flat distances; `--sediment G:rounds` adds deposition.

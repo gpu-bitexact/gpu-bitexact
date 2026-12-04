@@ -224,6 +224,59 @@ public float gradNoise3Q(int cx, int cy, int cz, uint fx, uint fy, uint fz, uint
     return lerpz(a, b, w);
 }
 
+// Round 11 probe: gradNoise3Q with ftz() only where it can matter. Same bits
+// as gradNoise3Q for every input (the argument is in REPORT.md, round 11):
+//   * fade5 of a multiple of 2^-16 is 0 or >= ~2^-44.7, every intermediate too;
+//   * grad3 is an exact multiple of 2^-16 (negb keeps it free of float ops);
+//   * first-level lerps are 0 or >= ~2^-61, second-level differences 0 or
+//     >= 2^-64, second-level products >= ~2^-108.7 and sums 0 or >= ~2^-108.7:
+//     never subnormal;
+//   * the third level can reach ~2^-131, so it keeps lerpz; its final ftz
+//     also turns the -0 that the plain ops can give (where the flushing
+//     version gave +0) back into +0. A signed zero never changes a non-zero
+//     result of +, - or *.
+float grad3n(uint h, float x, float y, float z)
+{
+    uint k = h & 15u;
+    float u = k < 8u ? x : y;
+    float v = k < 4u ? y : ((k == 12u || k == 14u) ? x : z);
+    return ((k & 1u) == 0u ? u : negb(u)) + ((k & 2u) == 0u ? v : negb(v));
+}
+
+public float gradNoise3QLean(int cx, int cy, int cz, uint fx, uint fy, uint fz, uint seed)
+{
+    float dx = fracToFloat(fx), dy = fracToFloat(fy), dz = fracToFloat(fz);
+    float ex = dx - 1.0f, ey = dy - 1.0f, ez = dz - 1.0f;
+    float u = fade5(dx), v = fade5(dy), w = fade5(dz);
+    float n000 = grad3n(hashCell3(cx, cy, cz, seed), dx, dy, dz);
+    float n100 = grad3n(hashCell3(inc(cx), cy, cz, seed), ex, dy, dz);
+    float n010 = grad3n(hashCell3(cx, inc(cy), cz, seed), dx, ey, dz);
+    float n110 = grad3n(hashCell3(inc(cx), inc(cy), cz, seed), ex, ey, dz);
+    float n001 = grad3n(hashCell3(cx, cy, inc(cz), seed), dx, dy, ez);
+    float n101 = grad3n(hashCell3(inc(cx), cy, inc(cz), seed), ex, dy, ez);
+    float n011 = grad3n(hashCell3(cx, inc(cy), inc(cz), seed), dx, ey, ez);
+    float n111 = grad3n(hashCell3(inc(cx), inc(cy), inc(cz), seed), ex, ey, ez);
+    float a = lerpx(lerpx(n000, n100, u), lerpx(n010, n110, u), v);
+    float b = lerpx(lerpx(n001, n101, u), lerpx(n011, n111, u), v);
+    return lerpz(a, b, w);
+}
+
+// fbm3Q over gradNoise3QLean (the octave sum keeps addz and mulz).
+public float fbm3QLean(int cx, int cy, int cz, uint fx, uint fy, uint fz, uint seed, uint octaves)
+{
+    float sum = 0.0f;
+    float amp = 0.5f;
+    for (uint o = 0u; o < octaves; o++)
+    {
+        sum = addz(sum, mulz(amp, gradNoise3QLean(cx, cy, cz, fx, fy, fz, seed + o * 0x9E3779B9u)));
+        doubleFixed(cx, fx);
+        doubleFixed(cy, fy);
+        doubleFixed(cz, fz);
+        amp = amp * 0.5f;
+    }
+    return sum;
+}
+
 // 3D value noise in [0, 1) at a fixed-point coordinate.
 public float valueNoise3Q(int cx, int cy, int cz, uint fx, uint fy, uint fz, uint seed)
 {

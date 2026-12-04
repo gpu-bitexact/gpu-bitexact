@@ -66,6 +66,9 @@ public interface IWords
     uint atomicCas(uint i, uint compare, uint v);
     // 64-bit minimum of the little-endian word pair (i, i + 1).
     void atomicMin64(uint i, uint64_t v);
+    // The word pair (i, i + 1), i even, read with one atomic load (BX_PRUNE64);
+    // all ones where the storage has no such load (no pruning).
+    uint64_t atomicLoad64(uint i);
     // A view starting `offset` words further.
     This at(uint offset);
 }
@@ -81,6 +84,9 @@ public struct GpuWords : IWords
     public uint atomicMin(uint i, uint v) { uint o; b.InterlockedMin((base + i) * 4u, v, o); return o; }
     public uint atomicCas(uint i, uint c, uint v) { uint o; b.InterlockedCompareExchange((base + i) * 4u, c, v, o); return o; }
     public void atomicMin64(uint i, uint64_t v) { b.InterlockedMinU64((base + i) * 4u, v); }
+    // A byte-address buffer has no atomic load: two plain loads could tear and
+    // read a value below the slot's, so this does not prune.
+    public uint64_t atomicLoad64(uint i) { return 0xFFFFFFFFFFFFFFFFull; }
     public This at(uint offset) { GpuWords r = this; r.base = base + offset; return r; }
 }
 
@@ -132,6 +138,19 @@ public uint64_t bxOutletKey(uint k, BxGrid g, uint u) { return (uint64_t(k) << 3
 public static const uint BX_RAW = 1u;          // spill-tree keys (else fill keys)
 public static const uint BX_EDGE_KEYS = 2u;    // edge keys from the caller, ek[4u + d]; no D8 merging
 public static const uint BX_OUTLETS = 4u;      // sea only through outlets, ol[u] != INF = outlet level
+// bxBasinEdgesEx only: before each 64-bit atomic minimum, read the slot's high
+// word (slots.get) and skip the atomic when the key word is larger, since it
+// cannot win (slots only decrease within a round). The read races with other
+// threads' atomics: with a plain load that is a data race under the Vulkan
+// memory model; pass slots whose get() is an atomic load to avoid it
+// (bn_edges_pa). Same results either way: a stale high word is larger, never
+// smaller, so it only lets an atomic through.
+public static const uint BX_PRUNE = 8u;
+// bxBasinEdgesEx only: as BX_PRUNE, but read the whole slot with one 64-bit
+// atomic load (slots.atomicLoad64) and skip the atomic when key >= slot: it
+// could not lower it. Needs slots with a real atomic load (bn_edges_pa64);
+// GpuWords returns all ones there, which never skips.
+public static const uint BX_PRUNE64 = 16u;
 
 // The cell u and the node on the other side (O = count for an outlet edge,
 // else the cached node of the neighbour) of edge index e.
@@ -221,10 +240,11 @@ public void bxBasinEdges<W : IWords>(uint u, BxGrid g, bool raw, W hk, W cache, 
 // BX_OUTLETS, an outlet cell's node also offers its outlet edge to O: e =
 // ol[u] (BX_EDGE_KEYS) or max(h(u), ol[u]), slot key e or max(a(u), e). hk
 // is not read with BX_EDGE_KEYS, ek only with it, ol only with BX_OUTLETS.
-public void bxBasinEdgesEx<W : IWords>(uint u, BxGrid g, uint flags, W hk, W ek, W ol, W cache, W slots)
+public void bxBasinEdgesEx<W : IWords, S : IWords>(uint u, BxGrid g, uint flags, W hk, W ek, W ol, W cache, S slots)
 {
     uint n = g.count;
-    bool raw = (flags & BX_RAW) != 0u, own = (flags & BX_EDGE_KEYS) != 0u;
+    bool raw = (flags & BX_RAW) != 0u, own = (flags & BX_EDGE_KEYS) != 0u, prune = (flags & BX_PRUNE) != 0u;
+    bool prune64 = (flags & BX_PRUNE64) != 0u;
     uint nu = cache.get(u), au = raw ? 0u : cache.get(n + u);
     uint hu = own ? 0u : hk.get(u);
     for (uint d = 0u; d < 4u; d++)
@@ -238,9 +258,9 @@ public void bxBasinEdgesEx<W : IWords>(uint u, BxGrid g, uint flags, W hk, W ek,
         uint e = own ? ek.get(4u * u + d) : max(hu, hk.get(v));
         uint k = raw ? e : max(max(au, cache.get(n + v)), e);
         uint64_t key = bxEdgeKey(k, u, d);
-        if (nu != n)
+        if (nu != n && (!prune || k <= slots.get(2u * nu + 1u)) && (!prune64 || key < slots.atomicLoad64(2u * nu)))
             slots.atomicMin64(2u * nu, key);
-        if (nv != n)
+        if (nv != n && (!prune || k <= slots.get(2u * nv + 1u)) && (!prune64 || key < slots.atomicLoad64(2u * nv)))
             slots.atomicMin64(2u * nv, key);
     }
     if ((flags & BX_OUTLETS) != 0u && nu != n)
@@ -432,6 +452,29 @@ public void bxFlatArgs<W : IWords>(uint groupSize, W cur, W next, W args)
     args.set(1u, 1u);
     args.set(2u, 1u);
     next.set(0u, 0u);
+}
+
+// [count] bxFlatInit without the push: the same dist, and true when cell i
+// belongs in the first frontier. Only sources with an equal-W neighbour do:
+// bxFlatVisit only ever reaches equal-W neighbours, so a source without one
+// has nothing to visit. Same distances as bxFlatInit; the first frontier is
+// usually far smaller (callers aggregate the pushes, fd_init_f).
+public bool bxFlatInitFiltered<W : IWords>(uint i, BxGrid g, W wk, W dist)
+{
+    uint valid = g.valid(i), wi = wk.get(i);
+    bool source = valid != 0xFFu, hasEq = false;
+    for (int k = 0; k < 8; k++)
+    {
+        if ((valid & (1u << uint(k))) == 0u)
+            continue;
+        uint wj = wk.get(g.neighbour(i, k));
+        if (wj < wi)
+            source = true;
+        else if (wj == wi)
+            hasEq = true;
+    }
+    dist.set(i, source ? 0u : INF);
+    return source && hasEq;
 }
 
 // Visits frontier cell c at `level`: every unvisited equal-W neighbour gets

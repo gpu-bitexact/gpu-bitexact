@@ -439,6 +439,13 @@ arithmetic.**
   the plain float `gradNoise3` (an independent implementation) on 1,048,576 of
   1,048,576 points where both apply. Cost: see REPORT.md (fBm 1.84× on NVIDIA, 1.38× on AMD the
   float fBm).
+- A flush is needed only where a subnormal can occur. `gradNoise3QLean` /
+  `fbm3QLean` keep the flushes of the last lerp level only. An interval
+  argument shows that levels 1 and 2 give 0 or at least about 2^-108.7, and
+  all 2^32 inputs agree with `gradNoise3Q` on the CPU (0 subnormal results),
+  on lavapipe (flushes) and on AMD. [measured] fBm 24% faster on AMD
+  (results/2026-12-04-round11-probes.md). Drop a flush only with such an
+  argument and an exhaustive check on a flushing device.
 - `gradNoise3Safe` / `fbm3Safe` are thin float wrappers: they split a float into
   cell + 16-bit fraction. They are exact on every coordinate set we tried,
   including |x| < 2^-20 where the plain float noise is not, but they inherit
@@ -494,6 +501,13 @@ arithmetic.**
   associative). The flow-accumulation example relies on this: drainage areas
   are integer sums scattered with `InterlockedAdd`, and identical on both GPUs
   and the CPU for every cell of a 4096² map.
+- Skipping an atomic min whose key cannot win is safe when the slot only
+  decreases during the pass: any stale read is at or above the true value.
+  A 64-bit slot read as two 32-bit loads can tear *below* the true value,
+  so compare the whole key only after one 64-bit atomic load
+  (`Atomic<uint64_t>.load(MemoryOrder.Relaxed)`), or compare the high word
+  alone. [measured] both are bit-identical in Borůvka, and neither is
+  faster (results/2026-12-04-round11-probes.md).
 
 ## 8. Large coordinates
 

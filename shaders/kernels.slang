@@ -42,6 +42,11 @@ KERNEL void t_transc(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); 
 KERNEL void t_noiseq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); uint4 v = gIn[i]; gOut[i] = kNoiseQ(v, pc.iters, pc.seed); }
 KERNEL void t_noisesafe(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); uint4 v = gIn[i]; gOut[i] = kNoiseSafe(v, pc.iters); }
 KERNEL void b_fbmq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bFbmQ(i, pc.iters, pc.seed); }
+KERNEL void b_fbmq_lean(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bFbmQLean(i, pc.iters, pc.seed); }
+KERNEL void b_div_det_e(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivDetE(i, pc.iters, pc.seed); }
+KERNEL void b_div_normal_m(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bDivNormalM(i, pc.iters, pc.seed); }
+KERNEL void x_ddete(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xDivDetE(pc.base + i); }
+KERNEL void x_noiseq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xNoiseQ(pc.base + i); }
 KERNEL void t_transc_hw(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); uint4 v = gIn[i]; gOut[i] = kTranscHw(v); }
 
 // Reduction of 256 floats per workgroup: fixed-order tree vs subgroup sum.

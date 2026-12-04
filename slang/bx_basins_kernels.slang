@@ -49,6 +49,56 @@ BX_KERNEL void bn_cache(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) 
 // [n] b0 = h keys (edge keys, 4 per cell, with BX_EDGE_KEYS), b1 = cell cache,
 // b2 = outlet levels (read with BX_OUTLETS only) -> b3 = slots.
 BX_KERNEL void bn_edges(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinEdgesEx(id.x, bxG(), pc.mode, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), GpuWords(b3)); }
+// bn_edges with BX_PRUNE whose high-word reads are relaxed atomic loads
+// (OpAtomicLoad), so no plain load races with the atomics. b3 is read through
+// an aliased view of the same binding.
+[[vk::binding(3, 0)]] RWStructuredBuffer<Atomic<uint>> b3a;
+struct GpuAtomicLoadWords : IWords
+{
+    GpuWords w;
+    uint get(uint i) { return b3a[w.base + i].load(MemoryOrder.Relaxed); }
+    void set(uint i, uint v) { w.set(i, v); }
+    uint atomicAdd(uint i, uint v) { return w.atomicAdd(i, v); }
+    uint atomicMin(uint i, uint v) { return w.atomicMin(i, v); }
+    uint atomicCas(uint i, uint c, uint v) { return w.atomicCas(i, c, v); }
+    void atomicMin64(uint i, uint64_t v) { w.atomicMin64(i, v); }
+    uint64_t atomicLoad64(uint i) { return w.atomicLoad64(i); }
+    This at(uint offset) { GpuAtomicLoadWords r = this; r.w = w.at(offset); return r; }
+}
+
+// bn_edges with BX_PRUNE64: the whole slot read with one relaxed 64-bit
+// atomic load (OpAtomicLoad, Device scope) through an aliased view of b3.
+[[vk::binding(3, 0)]] RWStructuredBuffer<Atomic<uint64_t>> b3q;
+struct GpuAtomicLoad64Words : IWords
+{
+    GpuWords w;
+    uint get(uint i) { return w.get(i); }
+    void set(uint i, uint v) { w.set(i, v); }
+    uint atomicAdd(uint i, uint v) { return w.atomicAdd(i, v); }
+    uint atomicMin(uint i, uint v) { return w.atomicMin(i, v); }
+    uint atomicCas(uint i, uint c, uint v) { return w.atomicCas(i, c, v); }
+    void atomicMin64(uint i, uint64_t v) { w.atomicMin64(i, v); }
+    uint64_t atomicLoad64(uint i) { return b3q[(w.base + i) >> 1u].load(MemoryOrder.Relaxed); }
+    This at(uint offset) { GpuAtomicLoad64Words r = this; r.w = w.at(offset); return r; }
+}
+BX_KERNEL void bn_edges_pa64(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < pc.count)
+    {
+        GpuAtomicLoad64Words s;
+        s.w = GpuWords(b3);
+        bxBasinEdgesEx(id.x, bxG(), pc.mode | BX_PRUNE64, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), s);
+    }
+}
+BX_KERNEL void bn_edges_pa(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < pc.count)
+    {
+        GpuAtomicLoadWords s;
+        s.w = GpuWords(b3);
+        bxBasinEdgesEx(id.x, bxG(), pc.mode | BX_PRUNE, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), s);
+    }
+}
 // [N] b0 = slots, b1 = cell cache -> b2 = hook (3N); b3 = ctl.
 BX_KERNEL void bn_hook(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinHook(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
 // [N] b0 = hook -> b1 = parent (2N); raw mode: b2 = spill-tree edge list.
@@ -115,4 +165,28 @@ void fd_expand(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
     for (uint k = lid; k < bxNewCount; k += uint(BX_WG))
         b3.Store((4u + bxNewBase + k) * 4u, bxNew[k]);
+}
+
+// [n] fd_init with bxFlatInitFiltered: same b1 = dist; b2 = frontier holds only
+// the sources with an equal-W neighbour, appended with one global atomic per
+// workgroup (count must be 0 before).
+[shader("compute")][numthreads(BX_WG, 1, 1)]
+void fd_init_f(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
+{
+    uint lid = lid3.x;
+    if (lid == 0u)
+        bxNewCount = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x < pc.count && bxFlatInitFiltered(id.x, bxG(), GpuWords(b0), GpuWords(b1)))
+    {
+        uint pos;
+        InterlockedAdd(bxNewCount, 1u, pos);
+        bxNew[pos] = id.x;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lid == 0u && bxNewCount != 0u)
+        b2.InterlockedAdd(0u, bxNewCount, bxNewBase);
+    GroupMemoryBarrierWithGroupSync();
+    if (lid < bxNewCount)
+        b2.Store((4u + bxNewBase + lid) * 4u, bxNew[lid]);
 }

@@ -194,6 +194,38 @@ public uint4 bFbmQ(uint i, uint iters, uint seed)
     return uint4(u(fbm3Q(int(hx >> 22u), int(hy >> 22u), int(hz >> 26u), hx & 0xFFFFu, hy & 0xFFFFu, hz & 0xFFFFu, seed, iters)), 0u, 0u, 0u);
 }
 
+public uint4 bFbmQLean(uint i, uint iters, uint seed)
+{
+    uint hx = pcg(i), hy = pcg(i ^ 0x5bd1e995u), hz = pcg(i + 0x27d4eb2fu);
+    return uint4(u(fbm3QLean(int(hx >> 22u), int(hy >> 22u), int(hz >> 26u), hx & 0xFFFFu, hy & 0xFFFFu, hz & 0xFFFFu, seed, iters)), 0u, 0u, 0u);
+}
+
+// Round 11: inputs of the noise exhaustive run. bits = fx | fy << 16 (every
+// pair of x and y fractions); fz is hashed, one input in 8 from {0, 1, 2,
+// 0xFFFF}; cells and seed hashed.
+public void noiseInput(uint bits, out int cx, out int cy, out int cz, out uint fx, out uint fy, out uint fz, out uint seed)
+{
+    uint h = pcg(bits);
+    fx = bits & 0xFFFFu;
+    fy = bits >> 16u;
+    uint s = (h >> 16u) & 3u;
+    fz = (h & 0x70000000u) == 0u ? (s == 3u ? 0xFFFFu : s) : (h & 0xFFFFu);
+    cx = int(pcg(h ^ 0x68E31DA4u));
+    cy = int(pcg(h + 0xB5297A4Du));
+    cz = int(pcg(h ^ 0x1B56C4E9u));
+    seed = pcg(h * 0x9E3779B9u);
+}
+
+// gradNoise3QLean and a 2-octave fbm3QLean next to the flushing originals.
+public uint4 xNoiseQ(uint bits)
+{
+    int cx, cy, cz;
+    uint fx, fy, fz, seed;
+    noiseInput(bits, cx, cy, cz, fx, fy, fz, seed);
+    return uint4(u(gradNoise3QLean(cx, cy, cz, fx, fy, fz, seed)), u(fbm3QLean(cx, cy, cz, fx, fy, fz, seed, 2u)),
+                 u(gradNoise3Q(cx, cy, cz, fx, fy, fz, seed)), u(fbm3Q(cx, cy, cz, fx, fy, fz, seed, 2u)));
+}
+
 public uint4 bDivFast(uint i, uint iters, uint seed)
 {
     float a = benchA(i, seed), b = benchB(i, seed), q = a;
@@ -212,6 +244,20 @@ public uint4 bDivDet(uint i, uint iters, uint seed)
 {
     float a = benchA(i, seed), b = benchB(i, seed), q = a;
     for (uint k = 0u; k < iters; k++) q = softDivDet(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDivDetE(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivDetE(a, q + b);
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
+public uint4 bDivNormalM(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    for (uint k = 0u; k < iters; k++) q = softDivNormalM(a, q + b);
     return uint4(u(q), 0u, 0u, 0u);
 }
 
@@ -464,6 +510,17 @@ public uint4 xDivDet(uint bits)
     uint d1 = softDivDetPath(a1, bits, p1);
     uint n0 = divInContract(bits, pcg(bits)) ? softDivNormalDetPath(bits, pcg(bits), p2) : 0u;
     return uint4(d0, d1, n0, p0 | (p1 << 2u) | (p2 << 4u));
+}
+
+// Round 11: softDivDetE on the same inputs as xDivDet's first two lanes;
+// lane 2 = softDivNormalM (contract only, else 0), w = paths of lanes 0 and 1.
+public uint4 xDivDetE(uint bits)
+{
+    uint a1 = pcg(bits ^ 0x9E3779B9u), p0, p1;
+    uint d0 = softDivDetEPath(bits, pcg(bits), p0);
+    uint d1 = softDivDetEPath(a1, bits, p1);
+    uint n0 = divInContract(bits, pcg(bits)) ? softDivNormalMBits(bits, pcg(bits)) : 0u;
+    return uint4(d0, d1, n0, p0 | (p1 << 2u));
 }
 
 // The contract variants on every bit pattern as dividend / divisor (other
