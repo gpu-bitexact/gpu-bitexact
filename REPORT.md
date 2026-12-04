@@ -1,3 +1,60 @@
+# Report, round 14 (2026-12-04): division without hardware division
+
+**Answer.** The 5070 Ti compiler crash of round 13 is a bug in driver
+616.64, fixed in 621.47:
+- the minimal shader and all 173 library entry points that crashed on
+  616.64 build on 621.47;
+- 114 world-generation entry points of an application also build there.
+
+Library 0.13.0 removes hardware division from `softDivFast` and
+`softDivNormal` anyway. Their quotient estimate now uses only add, sub and
+mul: a degree-2 seed, one Newton step and one residual step.
+
+The output is bit-identical: all 2^32 inputs of every soft division match on
+lavapipe, AMD, Intel, the RTX 5070 Ti and the RTX 3080 Ti. Data:
+[results](results/2026-12-04-round14-division.md).
+
+64 chained divisions per thread, ns per division:
+
+| | AMD iGPU | RTX 5070 Ti (621.47) | RTX 3080 Ti |
+|---|---|---|---|
+| softDivFast, hardware estimate inlined (0.12.0) | 0.183 | 0.0027 | 0.0050 |
+| softDivFast, hardware estimate as a DontInline call (`BX_AUDIT`) | 0.184 | 0.0077 | 0.0126 |
+| **softDivFast, 0.13.0** | 0.218 | 0.0026 | 0.0044 |
+| softDivNormal, hardware estimate inlined (0.12.0) | 0.148 | 0.0024 | 0.0043 |
+| **softDivNormal, 0.13.0** | 0.183 | 0.0023 | 0.0038 |
+
+## R14.1 Why it is safe to change the estimate
+
+The exact integer correction after the estimate fixes the result. The
+estimate only decides how often the slow path runs, and that path is exact
+too (RULES §4). The new estimate is itself bit-exact on every device, so
+its slow-path count is the same everywhere: 659 and 624 per 2^32 inputs.
+The hardware estimate gave 1.5 million on AMD and 1.7 million on Intel.
+
+On the CPU, over 2^31 significand pairs, the new estimate is within one ulp
+except for 450 pairs. The two-Newton estimate of `softDivDet` is within one
+ulp for every pair, but it is 2–6% slower on every GPU measured.
+
+## R14.2 Who pays
+
+- **NVIDIA.** Faster: 4–6% (5070 Ti) and 10–12% (3080 Ti) against the inlined hardware estimate, which
+  RoundingModeRTE made correctly rounded and slow (R7). Against the
+  DontInline call that `BX_AUDIT` builds made, it is 1.6–3.0 times faster.
+- **AMD iGPU.** About 20% slower, because its hardware division is cheap.
+- **Audit builds.** They no longer have a hardware call in every division:
+  the default division paths are now the same code with and without
+  `BX_AUDIT`.
+- **The previous versions stay** as `softDivFastHw` and `softDivNormalHw`,
+  and `BX_DIV_EST=0` makes them the default again.
+
+## R14.3 Two slow builds on 621.47
+
+Two entry points of the application's hydrology module take about 200 s
+each to build on the 5070 Ti with 621.47. Each is 3.4 MB of SPIR-V after
+full inlining. Larger entry points of another module build in 2 s, so the
+time does not follow the size alone. The cause was not investigated.
+
 # Report, round 13 (2026-12-04): a second machine, Blackwell and Intel
 
 **Answer.** A second machine adds an RTX 5070 Ti (Blackwell, 616.64) and an

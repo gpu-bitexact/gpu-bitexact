@@ -242,18 +242,44 @@ public uint softDivFastBits(uint a, uint b)
 // 2^26 significand pairs it was within 1 ulp of the correctly rounded
 // quotient (86% exact). Round 7: with RoundingModeRTE declared, NVIDIA's
 // hardware division became correctly rounded and 2.75x slower.
+// EST 3 (round 14): the same seed with one Newton step instead of two. The
+// residual step squares the reciprocal's error (2^-13 after one step), so
+// the estimate is still within 1 ulp for all but about 2 in 10^7 significand
+// pairs; those take the exact slow path. 3 float operations fewer than EST 2.
 float divEstimate<let EST : int>(float n0, float d0)
 {
     if (EST == 0)
         return hwDivEstimate(n0, d0);
-    float y = detRcpSignificand(d0);
+    float y;
+    if (EST == 3)
+    {
+        y = detRcpSeed(d0);
+        y = y * (2.0f - d0 * y);
+    }
+    else
+        y = detRcpSignificand(d0);
     float q = n0 * y;
     return q + y * (n0 - d0 * q);
 }
 
+// The estimate behind softDivFast and softDivNormal (round 14). Not hardware
+// division: with RoundingModeRTE declared, the RTX 5070 Ti's driver (616.64)
+// crashes compiling an inlined fp32 OpFDiv (REPORT.md, round 13). The
+// estimate only decides how often the exact slow path runs; the results are
+// the correctly rounded quotient whichever estimate is used.
+#ifndef BX_DIV_EST
+#define BX_DIV_EST 3
+#endif
+
 // path: 0 = fast path, 1 = special/subnormal (slow path by design),
 // 2 = the estimate was more than CORRECTION_STEPS ulps off.
-public uint softDivFastPath(uint a, uint b, out uint path) { return softDivFastImpl<0>(a, b, path); }
+public uint softDivFastPath(uint a, uint b, out uint path) { return softDivFastImpl<BX_DIV_EST>(a, b, path); }
+
+// The previous softDivFast: hardware division as the estimate. Same results.
+// Do not use it where the driver may be NVIDIA 616 on Blackwell (see above).
+public uint softDivFastHwPath(uint a, uint b, out uint path) { return softDivFastImpl<0>(a, b, path); }
+public uint softDivFastHwBits(uint a, uint b) { uint p; return softDivFastImpl<0>(a, b, p); }
+public float softDivFastHw(float a, float b) { return asfloat(softDivFastHwBits(asuint(a), asuint(b))); }
 
 // Same contract and results as softDivFastBits (correctly rounded, every
 // input), with the estimate from add/sub/mul instead of hardware division.
@@ -352,7 +378,7 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
     uint mb = fb | HIDDEN;
     float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
     float d0 = asfloat(0x3F800000u | fb);
-    float q0 = RCP == 2 ? divEstimate<2>(n0, d0) : RCP != 0 ? n0 * hwDivEstimate(1.0f, d0) : hwDivEstimate(n0, d0);
+    float q0 = RCP == 1 ? n0 * hwDivEstimate(1.0f, d0) : divEstimate<RCP>(n0, d0);
     uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
     int m = int(mb);
     // Both factors are below 2^24 already; the masks make that visible to the
@@ -376,8 +402,12 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
     return ((a ^ b) & SIGN_BIT) | ((e << 23) + q);
 }
 
-public uint softDivNormalBits(uint a, uint b) { uint p; return softDivNormalImpl<0, 1>(a, b, p); }
-public uint softDivNormalPath(uint a, uint b, out uint path) { return softDivNormalImpl<0, 1>(a, b, path); }
+public uint softDivNormalBits(uint a, uint b) { uint p; return softDivNormalImpl<BX_DIV_EST, 1>(a, b, p); }
+public uint softDivNormalPath(uint a, uint b, out uint path) { return softDivNormalImpl<BX_DIV_EST, 1>(a, b, path); }
+// The previous softDivNormal: hardware division as the estimate. Same results.
+public uint softDivNormalHwBits(uint a, uint b) { uint p; return softDivNormalImpl<0, 1>(a, b, p); }
+public uint softDivNormalHwPath(uint a, uint b, out uint path) { return softDivNormalImpl<0, 1>(a, b, path); }
+public float softDivNormalHw(float a, float b) { return asfloat(softDivNormalHwBits(asuint(a), asuint(b))); }
 public uint softDivRcpBits(uint a, uint b) { uint p; return softDivNormalImpl<1, 2>(a, b, p); }
 public uint softDivNormalDetBits(uint a, uint b) { uint p; return softDivNormalImpl<2, 1>(a, b, p); }
 public uint softDivNormalDetPath(uint a, uint b, out uint path) { return softDivNormalImpl<2, 1>(a, b, path); }

@@ -5,7 +5,30 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
-## Unreleased (round 13, 2026-12-04)
+## 0.13.0 (2026-12-04)
+
+Output bit-identical to 0.12.0 (all 2^32 inputs of every soft division, on
+lavapipe, AMD, Intel, RTX 5070 Ti and RTX 3080 Ti).
+
+- `softDivFast` and `softDivNormal` (round 14): the quotient estimate no
+  longer uses hardware division. It is the `bx_detmath` seed, one Newton
+  step and one residual step (`BX_DIV_EST`, default 3; 2 is the
+  `softDivDet` estimate, 0 the old hardware one).
+  - Why: NVIDIA 616.64 on Blackwell stops the process building a pipeline
+    with an inlined fp32 `a / b` under RoundingModeRTE (round 13; fixed in
+    621.47).
+  - Cost: on NVIDIA 4–12% faster than the inlined hardware estimate, and
+    1.6–3.0 times faster than the DontInline call that `BX_AUDIT` builds
+    made; on the AMD iGPU 19–23% slower.
+  - The estimate is more than one ulp off, so the exact slow path runs, for
+    about 650 of 2^32 inputs. That count is the same on every device.
+- New: `softDivFastHw`, `softDivNormalHw` (the previous versions),
+  `detRcpSeed`.
+- Harness: `divest` (estimate accuracy on the CPU), `divbench`,
+  `exhaustive --set fasthw`, kernels `b_div_fast_hw`, `b_div_normal_hw`,
+  `x_fasthw`.
+
+## Round 13 (2026-12-04)
 
 The library is unchanged (0.12.0).
 

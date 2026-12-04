@@ -80,6 +80,21 @@ switch (cmd)
     case "cputerrain": CpuTerrainCmd(); break;
     case "features": Features(); break;
     case "devopen": DevOpen(); break;
+    case "divbench":
+    {
+        Out("## Division estimates: cost (round 14)");
+        Out();
+        using var bctx = new VkContext(apis[^1], validation);
+        string variant = opts.GetValueOrDefault("variant", "precise");
+        var ks = opts.TryGetValue("kernels", out var kl) ? kl.Split(',') : DivBench.Default;
+        foreach (int i in DeviceIndices(bctx))
+        {
+            using var dev = bctx.Open(i);
+            Out(DivBench.Run(dev, Shaders.Load(variant), variant, ks, int.Parse(opts.GetValueOrDefault("repeats", "7")), Console.WriteLine));
+        }
+        break;
+    }
+    case "divest": Out("## Quotient estimates without hardware division: distance from the correctly rounded quotient"); Out(); Out(DivEstimate.Run(int.Parse(opts.GetValueOrDefault("dividends-log2", "8")), Console.WriteLine)); break;
     case "fmaprobe": FmaProbe(); break;
     case "logulp": Out("## Table log vs rational log: all positive normal inputs"); Out(); Out(CpuChecks.LogUlpExhaustive(Console.WriteLine)); break;
     case "spilltree": SpillTreeCmd(); break;
@@ -929,6 +944,8 @@ void Exhaustive()
             Out("- " + ExhaustiveRun.Run(dev, module, "x_divn", ["softDivNormal(x, pcg(x))", "softDivNormal(pcg(x'), x)", "softDivRcp(x, pcg(x))", "softDivRcp(pcg(x'), x)"], ExhaustiveRun.DivNRef, Console.WriteLine));
         if (sets.Contains("ddet"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_ddet", ["softDivDet(x, pcg(x))", "softDivDet(pcg(x'), x)", "softDivNormalDet(x, pcg(x)) in contract"], ExhaustiveRun.DDetRef, Console.WriteLine));
+        if (sets.Contains("fasthw"))
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_fasthw", ["softDivFastHw(x, pcg(x))", "softDivFastHw(pcg(x'), x)", "softDivNormalHw(x, pcg(x)) in contract"], ExhaustiveRun.DDetRef, Console.WriteLine));
         if (sets.Contains("det"))
         {
             Out("- " + ExhaustiveRun.Run(dev, module, "x_det", ["detRcp(x)", "detSqrt(x)", "detRsqrt(x)", "detDiv(x, h)"], ExhaustiveRun.DetRef, Console.WriteLine));

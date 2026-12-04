@@ -79,10 +79,11 @@ the test was not run on that device.
 | integer 3D fields (`bx_field`), 2^30 inputs | = | = | = | = | = |
 | start-up self-test | YES | YES | PASS, software (not evidence for GPUs) | YES (audit build†) | YES |
 
-† On the RTX 5070 Ti (616.64) the driver's compiler crashes on hardware
-division inlined into a module that declares RoundingModeRTE. Building with
-`-DBX_AUDIT` keeps the division estimate out of line and avoids the crash.
-The bits are the same ([REPORT.md](REPORT.md), round 13).
+† On the RTX 5070 Ti with driver 616.64, the compiler crashes on hardware
+division inlined into a module that declares RoundingModeRTE. Round 13 used
+`-DBX_AUDIT` to avoid it. Driver 621.47 fixes it. Since library 0.13.0,
+`softDivFast` and `softDivNormal` use no hardware division at all, with the
+same bits ([REPORT.md](REPORT.md), rounds 13 and 14).
 
 What is **not** bit-exact, measured on the same devices:
 

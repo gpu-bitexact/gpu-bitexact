@@ -67,6 +67,8 @@ export __extern_cpp int bx_run_at(int kernel, uint4* inp, uint4* outp, int n, ui
         case 52: r = bDivRcp(i, iters, seed); break;
         case 53: r = bDivDet(i, iters, seed); break;
         case 54: r = bDivNormalDet(i, iters, seed); break;
+        case 55: r = bDivFastHw(i, iters, seed); break;
+        case 56: r = bDivNormalHw(i, iters, seed); break;
         case 30: r = xUnary(base + uint(j)); break;
         case 31: r = xFast(base + uint(j)); break;
         case 32: r = xTransc(base + uint(j)); break;

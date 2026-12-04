@@ -111,11 +111,14 @@ without NoContraction "a + b - a may be implemented as b", and that with it
     inlined into the entry point crashes the driver's compiler. The process
     exits with 0x80000003 in `vkCreateComputePipelines`; there is no TDR,
     and the card keeps working. The same division compiles without RTE, or
-    inside a DontInline function. sqrt is not affected.
-  - So for this driver, build with `-DBX_AUDIT`. That keeps
-    `hwDivEstimate` and `hwSqrtEstimate` out of line. The bits are the same
-    (round 13: all 2^32 inputs of every soft division), but on NVIDIA a real
-    call makes softDivFast about 3.7× slower.
+    inside a DontInline function. sqrt is not affected. [measured, round
+    14] Driver 621.47 builds every case: the bug is fixed there. The 616
+    series is affected; 610 was not tested on Blackwell.
+  - So since 0.13.0, `softDivFast` and `softDivNormal` get their estimate
+    from add, sub and mul (`BX_DIV_EST`, round 14). The results are the
+    same bits, and on NVIDIA the new estimate is 4–12% faster. Do not write
+    `a / b` in kernels for such drivers. The `…Hw` versions, `softDivRcp`
+    and `crDivDekker` still divide in hardware.
   - Before shipping a module to a new driver, compile it there first:
     `spvstats --compile` creates each entry point's pipeline and dispatches
     zero work groups (results/2026-12-04-round13-remote.md).
