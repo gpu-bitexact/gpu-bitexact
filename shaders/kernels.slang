@@ -43,6 +43,16 @@ KERNEL void t_noiseq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); 
 KERNEL void t_noisesafe(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); uint4 v = gIn[i]; gOut[i] = kNoiseSafe(v, pc.iters); }
 KERNEL void b_fbmq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bFbmQ(i, pc.iters, pc.seed); }
 KERNEL void x_noiseq(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xNoiseQ(pc.base + i); }
+KERNEL void x_field_a(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xFieldA(pc.base + i); }
+KERNEL void x_field_b(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = xFieldB(pc.base + i); }
+KERNEL void b_fld_parting(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<0>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_nodules(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<1>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_pebbles(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<2>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_vein(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<3>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_lenses(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<4>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_log(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<5>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_value(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<6>(i, pc.iters, pc.seed); }
+KERNEL void b_fld_worley(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); gOut[i] = bField<7>(i, pc.iters, pc.seed); }
 KERNEL void t_transc_hw(uint3 id : SV_DispatchThreadID) { uint i = id.x; GUARD(i); uint4 v = gIn[i]; gOut[i] = kTranscHw(v); }
 
 // Reduction of 256 floats per workgroup: fixed-order tree vs subgroup sum.

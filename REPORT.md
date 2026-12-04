@@ -1,3 +1,44 @@
+# Report, round 12 (2026-12-04): integer 3D fields for material per cell
+
+**Answer.** A new module, `bx_field` (library 0.12.0), decides from an
+integer cell coordinate, a seed and integer parameters which material slot
+fills the cell, how far it is from the nearest interface (a distance class)
+and an auxiliary value, with no float arithmetic. Primitives: lattice hash,
+trilinear value noise and fBm with Q12 smoothstep weights, anisotropic
+Worley (nearest and second nearest point), dipping planes and bands,
+triangular folds, integer square root. Six examples: weak planes (dipping
+beds and two joint sets), clustered nodules, rounded pebbles, a folded vein
+continuous across blocks, segregation lenses, a log with bark and rings.
+2^30 inputs per kernel (8 outputs) against the C# mirror: 0 mismatches on
+lavapipe, the AMD iGPU and the RTX 3080 Ti. Data:
+[results](results/2026-12-04-round12-fields.md).
+
+| example | AMD ms, 1080p | RTX 3080 Ti ms, 1080p | AMD ISA instructions |
+|---|---|---|---|
+| weak planes | 2.46 | 0.147 | 354 |
+| nodules | 6.44 | 0.647 | 1318 |
+| pebbles | 9.14 | 0.850 | 1167 |
+| vein | 3.32 | 0.229 | 480 |
+| lenses | 1.41 | 0.072 | 289 |
+| log | 1.73 | 0.179 | 349 |
+
+"1080p" is one evaluation for every pixel of 1920 × 1080. On the RTX 3080
+Ti every example fits a fragment shader easily; on the AMD iGPU the
+Worley-based ones (27 cells) cost 6 to 9 ms a frame.
+
+## R12.1 Rules for integer fields
+
+- Every product and sum that can overflow is done in `uint` (signed overflow
+  is undefined in a C++ build of the same source); floor division by a power
+  of two avoids a signed shift (`bxFloorShr`).
+- Products whose operands are below 2^24 are written `bxMul24`
+  (`(a & 0xFFFFFF) * (b & 0xFFFFFF)`): AMD then uses `v_mul_u32_u24` (full
+  rate) instead of `v_mul_lo_u32` (quarter rate).
+- Worley hashes each cell once with `pcg`, its inputs stepped from cell to
+  cell, instead of `pcg4d`. With the 24-bit products this took the Worley
+  examples from 11.8 / 15.5 / 12.5 ms to 6.4 / 9.1 / 7.3 ms on AMD, with the
+  bits checked again on every device.
+
 # Report, round 11 (2026-12-04): cheaper kernels with the same bits
 
 **Answer.** Seven probes, all bit-identical on lavapipe, the AMD iGPU and the RTX 3080

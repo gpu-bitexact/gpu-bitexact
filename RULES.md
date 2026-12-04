@@ -474,6 +474,15 @@ arithmetic.**
   exact on both GPUs; plain `%` is wrong on NVIDIA for negative divisors.
   (First reported by jondgoodwin/cone for RTX 4060 with periods 3 and 5.)
 
+- Fields made only of integers need no float rules at all, but they need
+  these: do every product and sum that can overflow in `uint` (signed
+  overflow is undefined in C++ builds), floor-divide by powers of two
+  without a signed shift (`bxFloorShr`), and write products whose operands
+  are below 2^24 as `(a & 0xFFFFFF) * (b & 0xFFFFFF)` (`bxMul24`): AMD then
+  uses its full-rate 24-bit multiplier. [measured] `bx_field`: 2^30 inputs
+  per kernel identical on lavapipe, AMD and NVIDIA and in C#
+  (results/2026-12-04-round12-fields.md).
+
 ## 7. Reductions, scans, sorting
 
 - Sum in a fixed order: a fixed binary tree in shared memory, then a fixed

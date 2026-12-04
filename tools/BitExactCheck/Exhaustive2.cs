@@ -12,7 +12,8 @@ namespace BitExactCheck;
 /// </summary>
 public static class ExhaustiveRun
 {
-    public static string Run(GpuDevice dev, ulong module, string kernel, string[] lanes, Func<uint, U4>? csRef, Action<string> log)
+    /// <param name="count">inputs 0..count-1 (a multiple of 2^21); default all 2^32.</param>
+    public static string Run(GpuDevice dev, ulong module, string kernel, string[] lanes, Func<uint, U4>? csRef, Action<string> log, ulong count = 1UL << 32)
     {
         const uint chunk = 1u << 21;
         using var outBuf = dev.CreateBuffer((ulong)chunk * 16, MemoryKind.Readback);
@@ -22,7 +23,7 @@ public static class ExhaustiveRun
         var first = new string[4];
         var want = new U4[chunk];
         var sw = Stopwatch.StartNew();
-        for (ulong baseBits = 0; baseBits < (1UL << 32); baseBits += chunk)
+        for (ulong baseBits = 0; baseBits < count; baseBits += chunk)
         {
             uint b0 = (uint)baseBits;
             dev.Dispatch(pipe, null, outBuf, new KernelParams(chunk, 0, 0, b0), chunk / 64);
@@ -51,8 +52,8 @@ public static class ExhaustiveRun
             int pathLanes = kernel == "x_fast" || kernel == "x_ddet" ? 3 : kernel == "x_det2" ? 2 : 0;
             foreach (var g in pathLanes > 0 ? got : [])
                 for (int k = 0; k < pathLanes; k++) paths[k, (g.W >> (2 * k)) & 3]++;
-            if ((baseBits & 0x3FFFFFFF) == 0 && baseBits != 0)
-                log($"  {dev.Info.Name} {kernel}: {baseBits >> 30}/4 done, {sw.Elapsed.TotalSeconds:F0}s");
+            if ((baseBits & 0x3FFFFFFF) == 0 && baseBits != 0 || count < (1UL << 32) && (baseBits & 0x3FFFFFF) == 0 && baseBits != 0)
+                log($"  {dev.Info.Name} {kernel}: {baseBits >> 20}/{count >> 20} Mi inputs, {sw.Elapsed.TotalSeconds:F0}s");
         }
         var parts = lanes.Select((name, k) => $"{name}: {bad[k]} mismatches" + (bad[k] > 0 ? $" (first {first[k]})" : ""));
         string pathInfo = kernel == "x_fast" || kernel == "x_ddet" ? "; paths (fast / special-or-subnormal / estimate too far off): " +

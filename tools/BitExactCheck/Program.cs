@@ -209,6 +209,32 @@ switch (cmd)
                 Out(Depressions.DenseReport(dev, sizes, reps, Console.WriteLine));
             }
             break;
+        }    case "field":
+        {
+            // --samples-log2 28 --repeats 5 [--cpu-only]: integer 3D fields (bx_field) against the C# mirror, and their cost
+            int lg2 = int.Parse(opts.GetValueOrDefault("samples-log2", "28"));
+            int reps = int.Parse(opts.GetValueOrDefault("repeats", "5"));
+            Out("## Integer 3D fields (bx_field): bits against the C# mirror (IntField), cost of one evaluation");
+            Out();
+            Out(FieldCheck.SlotShares());
+            Out();
+            Out(FieldCheck.CpuBench());
+            Out();
+            if (opts.ContainsKey("cpu-only")) break;
+            using var ctx = new VkContext(apis[^1], validation);
+            foreach (int i in DeviceIndices(ctx))
+            {
+                using var dev = ctx.Open(i);
+                ulong module = dev.LoadModule(Shaders.Load(opts.GetValueOrDefault("variant", "precise")));
+                Out($"### {dev.Info.Name} ({dev.Info.DriverInfo}), API {Vk.VersionString(apis[^1])}");
+                Out();
+                Out($"{1UL << lg2} inputs per kernel (half a dense 512 × 512 × 1024 block around the origin, half hashed points anywhere):");
+                Out();
+                Out(FieldCheck.Check(dev, module, 1UL << lg2, Console.WriteLine));
+                Out();
+                Out(FieldCheck.Bench(dev, module, reps));
+            }
+            break;
         }    case "spvstats":
         {
             // --spv a,b --entry x --top 5 --warn-mb 2 --fail-mb 4 --compile (needs --device)

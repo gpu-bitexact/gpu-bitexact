@@ -5,6 +5,23 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
+## 0.12.0 (2026-12-04)
+
+New module; the output of every existing function is unchanged.
+
+- `bx_field` (round 12): integer-only 3D fields that decide the material of
+  each cell of a solid, for a fragment shader (one evaluation per texel) and
+  the CPU (one evaluation per cell when a block is opened up) with the same
+  bits. Primitives `bxHash3`, `bxValueNoise3`, `bxValueFbm3`, `bxWorley3`
+  (anisotropic, one `pcg` per cell), `bxPlaneCoord`, `bxBand`, `bxFold`,
+  `bxIsqrt`, `bxFloorShr`, `bxMul24`, `bxAddW`; examples
+  `bxExampleParting`, `bxExampleNodules`, `bxExamplePebbles`,
+  `bxExampleVein`, `bxExampleLenses`, `bxExampleLog`. C# mirror
+  `BitExact.Cpu.IntField`.
+- Harness: command `field` (large-sample check against the C# mirror, cost
+  per evaluation), kernels `x_field_a`, `x_field_b`, `b_fld_*`, an audit
+  row for them; `ExhaustiveRun.Run` takes a sample count.
+
 ## 0.11.0 (2026-12-04)
 
 The library's output is bit-identical to 0.10.0 on every device that ran it

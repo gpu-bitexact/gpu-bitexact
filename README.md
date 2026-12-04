@@ -298,7 +298,7 @@ and read them out. The communication costs below were measured on both GPUs
 
 | path | what |
 |---|---|
-| [`slang/`](slang) | **the library**: `bx_hash`, `bx_noise`, `bx_softmath` (`cr` tier, correctly rounded), `bx_detmath` (`det` tier, ≤ 3 ulp from `+ − ×` only), `bx_terrain` (per-cell terrain operators), `bx_probe` (self-test kernel), `bx_basins` (basin merging, lake spill tree, equal-W components, BFS flat distances; GPU kernels in `bx_basins_kernels`, CPU path in the same Slang) |
+| [`slang/`](slang) | **the library**: `bx_hash`, `bx_noise`, `bx_field` (integer-only 3D fields: material per cell), `bx_softmath` (`cr` tier, correctly rounded), `bx_detmath` (`det` tier, ≤ 3 ulp from `+ − ×` only), `bx_terrain` (per-cell terrain operators), `bx_probe` (self-test kernel), `bx_basins` (basin merging, lake spill tree, equal-W components, BFS flat distances; GPU kernels in `bx_basins_kernels`, CPU path in the same Slang) |
 | `shaders/` | kernels of the harness: primitives (reduction, scan, radix sort, flow accumulation), terrain (fill, lakes, chunks, erosion), basins (basin merging, spill tree, flat distances, sediment), transfer (communication loads), audit samples, CPU export |
 | `src/BitExact/` | C# reference (`Cpu/`), minimal Vulkan runner (`Vulkan/`, with `GpuLane` for several queues, fences and timeline semaphores), `DeviceProbe`, `SpirvAudit` |
 | `tools/SelfTest/` | per-device verdict and summary |
@@ -323,6 +323,7 @@ The harness has these commands:
 - `depressions`, `chunks`, `erosion`: the terrain steps. `--basins` adds basin
   merging and BFS flat distances; `--sediment G:rounds` adds deposition.
 - `spilltree`, `sedmap`, `stitch`: spill tree, sediment map, tile joining.
+- `field`: the integer 3D fields of `bx_field` against their C# mirror (large samples) and the cost of one evaluation per example (`--samples-log2 28`).
 - `dense`: basin merging, the default dense path (`bc_*`) against the sparse
   reference (`bn_*`): bits, rounds, time, memory.
 - `gpudriven`: erosion steps host-driven against GPU-driven (one command

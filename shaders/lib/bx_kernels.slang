@@ -8,6 +8,7 @@ import bx_hash;
 import bx_noise;
 import bx_softmath;
 import bx_detmath;
+import bx_field;
 __exported import bx_probe;
 
 float f(uint bits) { return asfloat(bits); }
@@ -534,3 +535,62 @@ public uint4 xTransc(uint bits)
 
 // self-test: kProbe is in bx_probe (library)
 
+// ---- Integer fields (bx_field), round 12.
+// Sample points: even inputs walk a dense 512 x 512 x 1024 block around the
+// origin (bits 1..), odd inputs are hashed points anywhere in the int range,
+// with hashed seeds.
+public int3 fieldPoint(uint bits, out uint seed)
+{
+    uint b = bits >> 1u;
+    if ((bits & 1u) == 0u)
+    {
+        seed = 0x5EED0000u;
+        return int3(int(b & 511u) - 256, int((b >> 9u) & 511u) - 256, int((b >> 18u) & 1023u) - 512);
+    }
+    uint3 h = pcg3d(uint3(bits, 0x9E3779B9u, 0x85EBCA6Bu));
+    seed = pcg(bits ^ 0x1234567u);
+    return int3(h);
+}
+
+public uint fieldWorleyWord(BxWorley w) { return pcg(w.d1 ^ pcg(w.d2 ^ pcg(w.id ^ uint(w.f.x) ^ (uint(w.f.y) << 11u) ^ (uint(w.f.z) << 22u)))); }
+
+// The four examples with cores and sheets.
+public uint4 xFieldA(uint bits)
+{
+    uint seed;
+    int3 p = fieldPoint(bits, seed);
+    return uint4(bxExampleParting(p, seed), bxExampleNodules(p, seed), bxExamplePebbles(p, seed), bxExampleVein(p, seed));
+}
+
+// The two layered examples and two primitives on their own.
+public uint4 xFieldB(uint bits)
+{
+    uint seed;
+    int3 p = fieldPoint(bits, seed);
+    BxWorley w = bxWorley3(p, 5u, uint3(3u, 7u, 2u), seed);
+    return uint4(bxExampleLenses(p, seed), bxExampleLog(p, seed), bxValueFbm3(p, 6u, 3u, seed), fieldWorleyWord(w));
+}
+
+// Bench: iters evaluations per thread of example `kind` at the cells of a
+// 1024 x 1024 face (one per thread) at depths z = 0, 1, ...; the xor of the
+// results is written so nothing is dropped.
+public uint4 bField<let kind : uint>(uint i, uint iters, uint seed)
+{
+    int x = int(i & 1023u), y = int((i >> 10u) & 1023u);
+    uint acc = 0u;
+    for (uint k = 0u; k < iters; k++)
+    {
+        int3 p = int3(x, y, int(k + (i >> 20u) * 1024u));
+        uint v;
+        if (kind == 0u) v = bxExampleParting(p, seed);
+        else if (kind == 1u) v = bxExampleNodules(p, seed);
+        else if (kind == 2u) v = bxExamplePebbles(p, seed);
+        else if (kind == 3u) v = bxExampleVein(p, seed);
+        else if (kind == 4u) v = bxExampleLenses(p, seed);
+        else if (kind == 5u) v = bxExampleLog(p, seed);
+        else if (kind == 6u) v = bxValueNoise3(p, 4u, seed);
+        else v = bxWorley3(p, 3u, uint3(1u, 1u, 1u), seed).d1;
+        acc ^= v + k;
+    }
+    return uint4(acc, 0u, 0u, 0u);
+}

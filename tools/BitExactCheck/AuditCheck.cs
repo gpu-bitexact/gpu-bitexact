@@ -29,6 +29,7 @@ public static class AuditCheck
         Row("kernels.audit", Load("kernels.audit.spv"), ["probe"], true);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_softfast", "t_transc", "t_noiseq", "b_div_dekker", "x_det", "x_det2"], true);
         Row("kernels.audit", Load("kernels.audit.spv"), ["x_noiseq", "x_divn", "x_ddet", "b_div_normal"], true);
+        Row("kernels.audit (integer fields)", Load("kernels.audit.spv"), ["x_field_a", "x_field_b", "b_fld_parting", "b_fld_nodules", "b_fld_pebbles", "b_fld_vein", "b_fld_lenses", "b_fld_log", "b_fld_value", "b_fld_worley"], true);
         Row("kernels.precise (estimates inlined)", Load("kernels.precise.spv"), ["t_softfast"], false);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_hwmath"], false);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_reduce"], false);
