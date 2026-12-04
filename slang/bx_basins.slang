@@ -333,87 +333,148 @@ public void bxBasinFinal<W : IWords>(uint i, BxGrid g, W hk, W basin, W state, W
 // ------------------------------------------------------------------ dense basin merging (bc_*)
 // The same Borůvka as above, on dense node numbers and a compact list of the
 // edges between basins, so that each round costs O(basins + live edges)
-// instead of O(cells). Default and BX_RAW keys only (no BX_EDGE_KEYS or
+// instead of O(cells). All flags of bxBasinEdgesEx (BX_RAW, BX_EDGE_KEYS,
 // BX_OUTLETS).
 //
-// Basins are numbered 0..M-1 in increasing order of their root cell, and O is
-// M. The order of node numbers is the order of the sparse ones (root cells,
-// O = count, the largest), so every tie-break (mutual hooks: the smaller
-// number becomes the root) makes the same choice. Slot keys keep the
-// original edge index (4u + d) in their low word, so the minimum edge of every
-// node is the same edge. The results are the same bits as bn_*: W, and in raw
-// mode the same set of spanning-tree edges with the same keys.
+// Basins are numbered 0..M-1 in increasing order of their root cell (their
+// own cell with BX_EDGE_KEYS), and O is M. The order of node numbers is the
+// order of the sparse ones (root cells, O = count, the largest), so every
+// tie-break (mutual hooks: the smaller number becomes the root) makes the same
+// choice. Slot keys keep the original edge index (4u + d, or 4 count + u for
+// an outlet) in their low word, so the minimum edge of every node is the same
+// edge, and fill keys are max(a(bu), a(bv), e) as in bxBasinEdgesEx. The
+// results are the same bits as bn_*: W, and in raw mode the same set of
+// spanning-tree edges with the same keys, in the same number of rounds.
 //
-// Edge list: word 0 = count, edges from word 4, 4 words each:
-// (edge index 4u + d, raw key max(h(u), h(v)), basin of u, basin of v).
+// Nodes buffer: word 0 = M (set by bxDenseCount), then from word 4 the state
+// (node at j, a at M + 1 + j, j = 0..M), then the slots (2 words per node).
+// Edge list: word 0 = count, edges from word 4, 2 words each: (edge index,
+// raw key e). The basins of its ends are looked up in basin[] when needed.
 
-// [count] mark = 1 for the root of every basin that is not O (a root cell
-// that is not on the map edge), else 0. Its inclusive prefix sum is the rank.
-public void bxDenseMark<W : IWords>(uint i, BxGrid g, W roots, W mark)
+// Views of a nodes buffer.
+public uint bxDenseM<W : IWords>(W nodes) { return nodes.get(0u); }
+public W bxDenseState<W : IWords>(W nodes) { return nodes.at(4u); }
+public W bxDenseSlots<W : IWords>(W nodes) { return nodes.at(4u + 2u * (nodes.get(0u) + 1u)); }
+public uint bxDenseNodesWords(uint maxNodes) { return 4u + 4u * maxNodes; }
+
+// [count] mark = 1 for every node that is not O: the root of a basin that is
+// not the sea (every non-sea cell with BX_EDGE_KEYS). Its inclusive prefix sum
+// is the rank.
+public void bxDenseMark<W : IWords>(uint i, BxGrid g, uint flags, W roots, W mark)
 {
-    mark.set(i, roots.get(i) == i && !g.onEdge(i) ? 1u : 0u);
+    bool own = (flags & BX_EDGE_KEYS) != 0u;
+    bool sea = (flags & BX_OUTLETS) == 0u && g.onEdge(i);
+    mark.set(i, (own || roots.get(i) == i) && !sea ? 1u : 0u);
+}
+
+// [1] M = rank[count - 1] into nodes word 0, and the indirect group count for
+// M + 1 nodes into args (0 groups, status word 0 = 1, if M + 1 > maxNodes).
+public void bxDenseCount<W : IWords>(uint n, uint maxNodes, uint groupSize, W rank, W nodes, W args, W status)
+{
+    uint M = rank.get(n - 1u);
+    nodes.set(0u, M);
+    bool fits = M + 1u <= maxNodes;
+    if (!fits)
+        status.set(0u, 1u);
+    args.set(0u, fits ? (M + groupSize) / groupSize : 0u);
+    args.set(1u, 1u);
+    args.set(2u, 1u);
 }
 
 // [count] dense basin of each cell: rank(root) - 1, or M for O.
-public void bxDenseLabel<W : IWords>(uint i, BxGrid g, uint M, W roots, W rank, W basin)
+public void bxDenseLabel<W : IWords>(uint i, BxGrid g, uint flags, W roots, W rank, W nodes, W basin)
 {
-    uint r = roots.get(i);
-    basin.set(i, g.onEdge(r) ? M : rank.get(r) - 1u);
+    uint r = (flags & BX_EDGE_KEYS) != 0u ? i : roots.get(i);
+    bool sea = (flags & BX_OUTLETS) == 0u && g.onEdge(r);
+    basin.set(i, sea ? bxDenseM(nodes) : rank.get(r) - 1u);
 }
 
-// [M + 1] state: node at j, a at M + 1 + j.
-public void bxDenseInit<W : IWords>(uint j, uint M, W state)
+// [M + 1] state: node j, a = 0.
+public void bxDenseInit<W : IWords>(uint j, W nodes)
 {
-    state.set(j, j);
-    state.set(M + 1u + j, 0u);
+    uint M = bxDenseM(nodes);
+    if (j > M)
+        return;
+    W s = bxDenseState(nodes);
+    s.set(j, j);
+    s.set(M + 1u + j, 0u);
 }
 
-// The forward edge d of cell u if it joins two basins: (4u + d, max(h(u),
-// h(v)), basin(u), basin(v)).
-public bool bxDenseEdge<W : IWords>(uint u, uint d, BxGrid g, W hk, W basin, out uint4 edge)
+// The forward edge d of cell u if it joins two basins: (4u + d, e) with
+// e = ek[4u + d] (BX_EDGE_KEYS) or max(h(u), h(v)).
+public bool bxDenseEdge<W : IWords>(uint u, uint d, BxGrid g, uint flags, W hk, W basin, out uint2 edge)
 {
-    edge = uint4(0u, 0u, 0u, 0u);
+    edge = uint2(0u, 0u);
     uint v = g.forward(u, d);
-    if (v == INF)
+    if (v == INF || basin.get(u) == basin.get(v))
         return false;
-    uint bu = basin.get(u), bv = basin.get(v);
-    if (bu == bv)
-        return false;
-    edge = uint4(4u * u + d, max(hk.get(u), hk.get(v)), bu, bv);
+    edge = uint2(4u * u + d, (flags & BX_EDGE_KEYS) != 0u ? hk.get(4u * u + d) : max(hk.get(u), hk.get(v)));
     return true;
 }
 
-// [M + 1] slots (2 words per node) to all ones.
-public void bxDenseSlots<W : IWords>(uint j, W slots)
+// With BX_OUTLETS, the outlet edge of cell u to O: (4 count + u, e) with
+// e = ol[u] (BX_EDGE_KEYS) or max(h(u), ol[u]); false if u has no outlet.
+public bool bxDenseOutlet<W : IWords>(uint u, BxGrid g, uint flags, W hk, W ol, out uint2 edge)
 {
-    slots.set(2u * j, 0xFFFFFFFFu);
-    slots.set(2u * j + 1u, 0xFFFFFFFFu);
+    edge = uint2(0u, 0u);
+    if ((flags & BX_OUTLETS) == 0u)
+        return false;
+    uint lv = ol.get(u);
+    if (lv == INF)
+        return false;
+    edge = uint2(4u * g.count + u, (flags & BX_EDGE_KEYS) != 0u ? lv : max(hk.get(u), lv));
+    return true;
 }
 
-// [live edges] bxBasinEdgesEx for one listed edge: the slot key is e (raw) or
-// max(a(bu), a(bv), e), as there.
-public void bxDenseEdges<W : IWords>(uint4 edge, uint M, bool raw, W state, W slots)
+// Dense basins (bu, bv) of the ends of edge index e; bv = M for an outlet.
+public uint2 bxDenseEnds<W : IWords>(uint e, BxGrid g, uint M, W basin)
 {
-    uint nu = state.get(edge.z), nv = state.get(edge.w);
+    uint u = e >> 2u;
+    if (u >= g.count)
+        return uint2(basin.get(e - 4u * g.count), M);
+    return uint2(basin.get(u), basin.get(g.forward(u, e & 3u)));
+}
+
+// [live edges] bxBasinEdgesEx for one listed edge.
+public void bxDenseEdges<W : IWords>(uint2 edge, BxGrid g, bool raw, W basin, W nodes)
+{
+    uint M = bxDenseM(nodes);
+    W st = bxDenseState(nodes), sl = bxDenseSlots(nodes);
+    uint2 b = bxDenseEnds(edge.x, g, M, basin);
+    uint nu = st.get(b.x), nv = st.get(b.y);
     if (nu == nv)
         return;
-    uint k = raw ? edge.y : max(max(state.get(M + 1u + edge.z), state.get(M + 1u + edge.w)), edge.y);
+    uint k = raw ? edge.y : max(max(st.get(M + 1u + b.x), st.get(M + 1u + b.y)), edge.y);
     uint64_t key = (uint64_t(k) << 32) | uint64_t(edge.x);
     if (nu != M)
-        slots.atomicMin64(2u * nu, key);
+        sl.atomicMin64(2u * nu, key);
     if (nv != M)
-        slots.atomicMin64(2u * nv, key);
+        sl.atomicMin64(2u * nv, key);
 }
 
-// [M + 1] bxBasinHook on dense nodes: the node of a cell is state(basin(cell)).
-public void bxDenseHook<W : IWords>(uint i, BxGrid g, uint M, W slots, W basin, W state, W hook, W ctl)
+// [M + 1] slots (2 words per node) to all ones.
+public void bxDenseSlotsReset<W : IWords>(uint j, W nodes)
 {
-    uint lo = slots.get(2u * i), hi = slots.get(2u * i + 1u);
+    if (j > bxDenseM(nodes))
+        return;
+    W sl = bxDenseSlots(nodes);
+    sl.set(2u * j, 0xFFFFFFFFu);
+    sl.set(2u * j + 1u, 0xFFFFFFFFu);
+}
+
+// [M + 1] bxBasinHook on dense nodes (hook: 3 (M + 1) words).
+public void bxDenseHook<W : IWords>(uint i, BxGrid g, W nodes, W basin, W hook, W ctl)
+{
+    uint M = bxDenseM(nodes);
+    if (i > M)
+        return;
+    W st = bxDenseState(nodes), sl = bxDenseSlots(nodes);
+    uint lo = sl.get(2u * i), hi = sl.get(2u * i + 1u);
     uint p = i, m = 0u;
     if (!(lo == 0xFFFFFFFFu && hi == 0xFFFFFFFFu))
     {
-        uint u = lo >> 2u;
-        uint nu = state.get(basin.get(u)), nv = state.get(basin.get(g.forward(u, lo & 3u)));
+        uint2 b = bxDenseEnds(lo, g, M, basin);
+        uint nu = st.get(b.x), nv = b.y == M ? M : st.get(b.y);
         p = nu == i ? nv : nu;
         m = hi;
         ctl.set(3u, 1u);
@@ -423,19 +484,75 @@ public void bxDenseHook<W : IWords>(uint i, BxGrid g, uint M, W slots, W basin, 
     hook.set(2u * (M + 1u) + i, lo);
 }
 
-// [live edges] true if the edge still joins two nodes (keep it for the next round).
-public bool bxDenseLive<W : IWords>(uint4 edge, W state)
+// [M + 1] bxBasinMutual / bxBasinJump / bxBasinUpdate on dense nodes.
+public void bxDenseMutual<W : IWords>(uint i, bool raw, W nodes, W hook, W parent, W mst)
 {
-    return state.get(edge.z) != state.get(edge.w);
+    uint M = bxDenseM(nodes);
+    if (i <= M)
+        bxBasinMutualN(i, M, raw, hook, parent, mst);
+}
+public void bxDenseJump<W : IWords>(uint i, W nodes, W cur, W next, W ctl)
+{
+    uint M = bxDenseM(nodes);
+    if (i <= M)
+        bxBasinJumpN(i, M, cur, next, ctl);
+}
+public void bxDenseUpdate<W : IWords>(uint i, W root, W nodes)
+{
+    uint M = bxDenseM(nodes);
+    if (i <= M)
+        bxBasinUpdateN(i, M, root, bxDenseState(nodes));
+}
+
+// [live edges] true if the edge still joins two nodes (keep it for the next round).
+public bool bxDenseLive<W : IWords>(uint2 edge, BxGrid g, W basin, W nodes)
+{
+    uint M = bxDenseM(nodes);
+    W st = bxDenseState(nodes);
+    uint2 b = bxDenseEnds(edge.x, g, M, basin);
+    return st.get(b.x) != st.get(b.y);
 }
 
 // [count] bxBasinFinal on dense basins.
-public void bxDenseFinal<W : IWords>(uint i, uint M, W hk, W basin, W state, W filled)
+public void bxDenseFinal<W : IWords>(uint i, W hk, W basin, W nodes, W filled)
 {
+    uint M = bxDenseM(nodes);
+    W st = bxDenseState(nodes);
     uint b = basin.get(i);
-    filled.set(i, state.get(b) == M ? max(hk.get(i), state.get(M + 1u + b)) : INF);
+    filled.set(i, st.get(b) == M ? max(hk.get(i), st.get(M + 1u + b)) : INF);
 }
 
+// Sparse outputs (the bn_* layout) for callers that want them:
+// [count] rootOf[rank - 1] = i for every marked cell; rootOf[M] = count.
+public void bxDenseRootOf<W : IWords>(uint i, BxGrid g, W mark, W rank, W nodes, W rootOf)
+{
+    if (mark.get(i) != 0u)
+        rootOf.set(rank.get(i) - 1u, i);
+    if (i == 0u)
+        rootOf.set(bxDenseM(nodes), g.count);
+}
+// [count] sparse basin of each cell (root cell, O = count).
+public void bxDenseSparseBasin<W : IWords>(uint i, W basin, W rootOf, W out)
+{
+    out.set(i, rootOf.get(basin.get(i)));
+}
+// [count + 1] sparse state (node at i, a at count + 1 + i): (i, 0) for cells
+// that are not nodes, else (root cell of the node, a).
+public void bxDenseSparseState<W : IWords>(uint i, BxGrid g, W nodes, W rootOf, W out)
+{
+    out.set(i, i);
+    out.set(g.count + 1u + i, 0u);
+}
+public void bxDenseSparseNode<W : IWords>(uint j, BxGrid g, W nodes, W rootOf, W out)
+{
+    uint M = bxDenseM(nodes);
+    if (j > M)
+        return;
+    W st = bxDenseState(nodes);
+    uint r = rootOf.get(j);
+    out.set(r, rootOf.get(st.get(j)));
+    out.set(g.count + 1u + r, st.get(M + 1u + j));
+}
 // ------------------------------------------------------------------ components of equal W
 
 // [count] P(i) = i.

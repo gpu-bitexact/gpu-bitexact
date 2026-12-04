@@ -114,9 +114,10 @@ public uint softDivBits(uint a, uint b)
 // Bit-by-bit method, same structure as the classic fdlibm e_sqrtf.
 public uint softSqrtBits(uint a)
 {
-    if ((a & ABS_MASK) == 0u)
-        return a;                        // sqrt(+-0) = +-0
-    if ((a & SIGN_BIT) != 0u)
+    // sqrt(+-0) = +-0 is selected at the end, not returned here: with an early
+    // "return a" for zero, lavapipe (Mesa 26.3.1, LLVM 23) returned a for every
+    // subnormal a when a came from push constants (REPORT.md, round 11).
+    if ((a & SIGN_BIT) != 0u && (a & ABS_MASK) != 0u)
         return QNAN;                     // negative, -inf, NaN with sign bit
     int e = int(a >> 23);
     uint m = a & MANT_MASK;
@@ -124,7 +125,7 @@ public uint softSqrtBits(uint a)
         return m != 0u ? QNAN : a;       // NaN, +inf
     if (e == 0)
     {
-        int s = 23 - int(firstbithigh(m));
+        int s = 23 - int(firstbithigh(m | 1u)); // m | 1: defined for +-0 too (result discarded below)
         m <<= uint(s);
         e = 1 - s;
     }
@@ -159,7 +160,8 @@ public uint softSqrtBits(uint a)
     // non-zero remainder plus a set rounding bit means "round up".
     if (ix != 0u)
         q += q & 1u;
-    return (q >> 1u) + 0x3F000000u + (uint(ue >> 1) << 23u); // unsigned shift: no C++ UB
+    uint r = (q >> 1u) + 0x3F000000u + (uint(ue >> 1) << 23u); // unsigned shift: no C++ UB
+    return (a & ABS_MASK) == 0u ? a : r;
 }
 
 public float softDiv(float a, float b)
@@ -454,7 +456,7 @@ public uint softSqrtFastPath(uint a, out uint path)
     path = 1u;
     uint e = a >> 23;                                   // includes the sign bit
     if (e - 1u >= 254u)                                 // zero, subnormal, inf, NaN, negative
-        return (a & ABS_MASK) == 0u ? a : softSqrtBits(a);
+        return softSqrtBits(a);
     uint f = a & MANT_MASK;
     bool odd = (e & 1u) == 0u;                          // unbiased exponent e - 127 is odd
     uint rad = (f | HIDDEN) << (odd ? 1u : 0u);         // radicand significand, [2^23, 2^25)

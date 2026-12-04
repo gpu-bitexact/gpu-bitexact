@@ -46,59 +46,30 @@ public sealed partial class Depressions
     public GpuDevice.Step ClearStatus() => Fill(Status, 8, 0);
 
     /// <summary>A loop of batches of 4 dispatches of <paramref name="kernel"/> on
-    /// (cur, other, -, ctl), ping-pong; an even count per batch keeps the result in cur.</summary>
-    void RecordJumps(List<GpuDevice.Step> steps, ulong kernel, GpuBuffer cur, GpuBuffer other, KernelParams pc, uint groups, int batches, GpuBuffer ctl, GpuBuffer? parent = null)
+    /// (cur, other, b2, ctl), ping-pong; an even count per batch keeps the result in cur.
+    /// <paramref name="b2"/> is bound as the third buffer; with <paramref name="groupsFrom"/> the
+    /// loop's group count is taken from those indirect arguments (bc_groups) instead of <paramref name="groups"/>.</summary>
+    void RecordJumps(List<GpuDevice.Step> steps, ulong kernel, GpuBuffer cur, GpuBuffer other, KernelParams pc, uint groups, int batches, GpuBuffer ctl, GpuBuffer? parent = null,
+                     GpuBuffer? b2 = null, GpuBuffer? groupsFrom = null)
     {
         steps.Add(Loop(ctl, groups, 1, parent: parent));
+        if (groupsFrom is not null) steps.Add(GroupsFrom(groupsFrom, ctl));
         for (int b = 0; b < batches; b++)
         {
             for (int k = 0; k < 4; k++)
             {
-                steps.Add(new(kernel, [cur, other, null, ctl], pc, 0, ctl));
+                steps.Add(new(kernel, [cur, other, b2, ctl], pc, 0, ctl));
                 (cur, other) = (other, cur);
             }
             steps.Add(Loop(ctl, groups, 0, last: b == batches - 1));
+            if (groupsFrom is not null) steps.Add(GroupsFrom(groupsFrom, ctl));
         }
     }
+
+    /// <summary>bc_groups: a running loop's group count from indirect arguments.</summary>
+    GpuDevice.Step GroupsFrom(GpuBuffer args, GpuBuffer ctl) => new(Bn("bc_groups"), [args, null, null, ctl], new KernelParams(1, 0, 0, 0), 1);
 
     GpuBuffer[]? _gdCtl;
-
-    /// <summary>FillBasins, recorded: Borůvka rounds and their pointer jumping
-    /// without the host. W keys into <paramref name="W"/>; with
-    /// <paramref name="mst"/>, raw saddle keys and the spanning-tree edges
-    /// appended to it instead (W is not written), as FillBasins.</summary>
-    public void RecordFillBasins(List<GpuDevice.Step> steps, GpuBuffer hk, GpuBuffer W, int log2W, GpuBuffer? mst = null)
-    {
-        int n = 1 << (2 * log2W), N = n + 1;
-        if (Scratch is not null) { _bnN = n; _bnTemps = [Scratch.PA, Scratch.PB, Scratch.Cb, Scratch.Bs, Scratch.Cc, Scratch.Sl, Scratch.PA, Scratch.PB]; }
-        else if (_bnTemps is null || _bnN != n)
-        {
-            _bnN = n;
-            _bnTemps = [Temp(n), Temp(n), Temp(n), Temp(2L * N), Temp(2L * n), Temp(2L * N), Temp(3L * N), Temp(2L * N)];
-        }
-        _gdCtl ??= [Ctl(), Ctl(), Ctl()];
-        GpuBuffer cJ = _gdCtl[0], cO = _gdCtl[1], cI = _gdCtl[2];
-        var t = _bnTemps;
-        GpuBuffer rA = t[0], rB = t[1], cb = t[2], bs = t[3], cc = t[4], sl = t[5], pA = t[6], pB = t[7];
-        var pc = new KernelParams((uint)n, mst is null ? 0u : 1u, 0, (uint)log2W);
-        uint g = Groups(n), gN = Groups(N);
-        steps.Add(new(Bn("bn_rcv"), [hk, rA], pc, g));
-        RecordJumps(steps, T("t_jump_self"), rA, rB, new KernelParams((uint)n, 0, 0, 0), g, JumpBatches(n), cJ);
-        steps.Add(new(Bn("bn_label"), [rA, cb, bs], pc, gN));
-        int rounds = Log2Ceil(N) + 2, inner = JumpBatches(N);
-        steps.Add(Loop(cO, gN, 1));
-        for (int r = 0; r < rounds; r++)
-        {
-            steps.Add(new(Bn("bn_cache"), [cb, bs, cc, sl], pc, 0, cO));
-            steps.Add(new(Bn("bn_edges"), [hk, cc, null, sl], pc, 0, cO));
-            steps.Add(new(Bn("bn_hook"), [sl, cc, pA, cO], pc, 0, cO));
-            steps.Add(Loop(cO, gN, 0, last: r == rounds - 1));     // no hook: done
-            steps.Add(new(Bn("bn_mutual"), [pA, pB, mst], pc, 0, cO));
-            RecordJumps(steps, Bn("bn_jump"), pB, pA, pc, gN, inner, cI, parent: cO);
-            steps.Add(new(Bn("bn_update"), [pB, bs], pc, 0, cO));
-        }
-        if (mst is null) steps.Add(new(Bn("bn_final"), [hk, cb, bs, W], pc, g));
-    }
 
     /// <summary>Borůvka rounds that hooked in the last recorded fill.</summary>
     public int RecordedFillRounds() => Math.Max(0, (int)Read(_gdCtl![1], 5)[4] - 1);

@@ -209,22 +209,6 @@ switch (cmd)
                 Out(Depressions.DenseReport(dev, sizes, reps, Console.WriteLine));
             }
             break;
-        }    case "sweep":
-        {
-            // --sizes 10,12 --repeats 3: flat distance by four-colour swept tiles (bk_sweep) against bk_relax, BFS, CPU
-            var sizes = opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse).ToArray();
-            int reps = int.Parse(opts.GetValueOrDefault("repeats", "3"));
-            Out("## Flat distance: four-colour swept tiles (bk_sweep) against bk_relax and the breadth-first search");
-            Out();
-            using var ctx = new VkContext(apis[^1], validation);
-            foreach (int i in DeviceIndices(ctx))
-            {
-                using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
-                Out($"### {dev.Info.Name} ({dev.Info.DriverInfo}), API {Vk.VersionString(apis[^1])}");
-                Out();
-                Out(Depressions.SweepReport(dev, sizes, reps, Console.WriteLine));
-            }
-            break;
         }    case "spvstats":
         {
             // --spv a,b --entry x --top 5 --warn-mb 2 --fail-mb 4 --compile (needs --device)

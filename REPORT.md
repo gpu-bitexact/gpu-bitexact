@@ -1,8 +1,9 @@
 # Report, round 11 (2026-12-04): cheaper kernels with the same bits
 
-**Answer.** Five probes, all bit-identical on lavapipe, the AMD iGPU and the
-RTX 3080 Ti. Three are faster and replace the originals in library 0.10.0;
-two are not faster and were removed again. Data:
+**Answer.** Seven probes, all bit-identical on lavapipe, the AMD iGPU and the RTX 3080
+Ti. Four are faster and replace the originals (library 0.10.0 and 0.11.0);
+three were removed again. The exhaustive runs also found a lavapipe
+miscompile of `softSqrtBits` (R11.5), fixed in 0.11.0. Data:
 [first batch](results/2026-12-04-round11-probes.md),
 [second batch](results/2026-12-04-round11-batch2.md).
 
@@ -55,21 +56,62 @@ only saw it for q (clamped by `min`). With `& 0xFFFFFF` on both it uses
 `v_mul_u32_u24` (full rate) instead of `v_mul_lo_u32` (quarter rate). The
 step d × m with d in {−1, 0, 1} is now a select, in every correction loop.
 
-## R11.4 Second batch: dense basin merging, swept tiles (probes)
+## R11.4 Second batch: dense basin merging (adopted), swept tiles (dropped)
 
-Both give the same bits as the kernels they would replace, on lavapipe, AMD
-and the 3080 Ti; neither is in the default path yet.
+Both probes give the same bits as the kernels they would replace, on
+lavapipe, AMD and the 3080 Ti
+([data](results/2026-12-04-round11-batch2.md)).
 
-| probe | AMD, 4096² | RTX 3080 Ti, 4096² | memory, 4096² |
-|---|---|---|---|
-| Borůvka on dense basin numbers and a list of the edges between basins (`bc_*`) against `bn_*` | fill 983 → 286 ms (−71%) | fill 46.2 → 8.6 ms (−81%) | 1024 → 555 MiB with h and W |
-| flat distance by swept tiles in four colours (`bk_sweep`) against `bk_relax` / BFS | 1324 ms against 561 / 332 | 29.0 ms against 57.5 / 51.9 | same |
+| probe | AMD, 4096² | RTX 3080 Ti, 4096² | memory, 4096² | decision |
+|---|---|---|---|---|
+| Borůvka on dense basin numbers and a list of the edges between basins (`bc_*`) against `bn_*` | fill 983 → 286 ms (−71%) | fill 46.2 → 8.6 ms (−81%) | see below | default path in 0.11.0 |
+| flat distance by swept tiles in four colours (`bk_sweep`) against `bk_relax` / BFS | 1324 ms against 561 / 332 | 29.0 ms against 57.5 / 51.9 | same | dropped |
 
-The dense version keeps the original edge index in every slot key and
-computes fill keys exactly as `bn_edges` does, so it needs no new claim
-about the keys. On this map 34.7% of the grid edges join two D8 basins (the
-basins average 75 cells), so the edge lists are the largest buffers.
+**Dense basin merging.** After the D8 roots, the basins are numbered in the
+order of their root cells (O last), and the edges between two basins are
+listed once. Every Borůvka round then runs on the M + 1 nodes and the edges
+still between two nodes, instead of on every cell. The slot keys keep the
+original edge index and the fill keys are computed as in `bn_edges`, so every
+choice is the same one and no new claim about the keys is needed. It
+supports every flag of `bn_edges` (raw keys, caller edge keys, outlets).
 
+**The edge lists are the largest buffers.** On this map 34.7% of the 2n grid
+edges join two different D8 basins (225,013 basins at 4096², 75 cells on
+average), not the 10–15% the design draft assumed. Budget with the measured
+share, and note that it depends on the map: smaller basins, more edges.
+0.11.0 stores 2 words per edge (edge index, raw key) and looks the basins up
+in the cell array each round, half of the 4 words of the probe. Memory of the
+host-driven fill at 4096², heights and W (128 MiB) included: 1024 MiB with `bn_*`, 555 MiB with the 4-word probe, 378 MiB in 0.11.0.
+
+**GPU-driven.** `RecordFillBasins` records the dense fill in the buffers of
+the shared scratch plan (13 N words, as before). They hold up to n/2 − 1
+nodes and n − 1 edges per list; more set the status word and the caller redoes
+the step host-driven (none did). Node kernels run on M + 1 threads through
+indirect arguments (`bc_groups`).
+
+**Swept tiles.** Inside a 32 × 32 tile a sweep takes 32 dependent steps with
+a barrier each, where a Jacobi iteration takes one, and the four colours cut
+the tiles that can run at once by four. The 3080 Ti gains (52 → 29 ms for
+the flat distances at 4096²); the AMD iGPU loses four times over. Not worth a
+second kernel to maintain: the BFS stays the default.
+
+## R11.5 softSqrt on lavapipe
+
+The exhaustive run of `softSqrtFast` found 16,777,214 mismatches on lavapipe
+and none on AMD or NVIDIA: every subnormal input came back unchanged
+(positive ones should give a normal root, negative ones NaN). The
+library is meant to be exact there (`softSqrtBits` normalises subnormals in
+integers), so this was a defect, not a gap in the contract.
+
+- The SPIR-V is integer only. The same function gave the right bits when its
+  input came from a buffer or a constant, and the wrong ones when it came from
+  push constants plus the thread index. lavapipe (Mesa 26.3.1, LLVM 23)
+  miscompiles it.
+- The trigger was the early `return a` for ±0 at the top of `softSqrtBits`.
+  0.11.0 computes the root for every input and selects ±0 at the end; the
+  subnormal branch uses `firstbithigh(m | 1)`, the same value for m ≠ 0.
+- After the change: all 2^32 inputs of `softSqrt` and `softSqrtFast` match on
+  lavapipe, AMD and NVIDIA, and the C# and Slang CPU builds agree.
 # Report, round 9 (2026-11-30): every loop GPU-driven, LLPC passes with RTE, CI
 
 **Answer.** AMD's LLPC compiler passes the self-test once RoundingModeRTE

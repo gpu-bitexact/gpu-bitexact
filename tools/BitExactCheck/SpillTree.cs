@@ -66,7 +66,7 @@ public static class SpillTree
         var bsCopy = d.Temp(2L * N); var mst = d.Temp(4L + 2L * N);
         var st = new List<GpuDevice.Step> { d.ClearStatus(), new(dev.Pipeline(prim, "f_height"), [h], pc, Groups(n)), new(dev.Pipeline(terr, "t_init"), [h, hk, W], pc, Groups(n)) };
         d.RecordFillBasins(st, hk, W, log2W);
-        st.Add(new(dev.Pipeline(prim, "f_copy"), [d.BasinState, bsCopy], new KernelParams(2u * (uint)N, 0, 0, 0), Groups(2 * N)));
+        d.RecordSparseState(st, bsCopy, log2W);
         st.Add(d.Fill(mst, 4, 0));
         d.RunAll(st);
         double t1 = d.GpuUs;

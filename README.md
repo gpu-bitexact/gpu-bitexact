@@ -323,9 +323,8 @@ The harness has these commands:
 - `depressions`, `chunks`, `erosion`: the terrain steps. `--basins` adds basin
   merging and BFS flat distances; `--sediment G:rounds` adds deposition.
 - `spilltree`, `sedmap`, `stitch`: spill tree, sediment map, tile joining.
-- `dense`: basin merging on dense basin numbers (`bc_*`) against `bn_*`:
-  bits, rounds, time, memory. `sweep`: flat distance by swept tiles in four
-  colours (`bk_sweep`) against `bk_relax`, the BFS and the CPU.
+- `dense`: basin merging, the default dense path (`bc_*`) against the sparse
+  reference (`bn_*`): bits, rounds, time, memory.
 - `gpudriven`: erosion steps host-driven against GPU-driven (one command
   buffer; `--sediment G:rounds`). `depressions --methods 4` and `spilltree`
   include GPU-driven rows.

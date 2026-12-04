@@ -5,6 +5,32 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
+## 0.11.0 (2026-12-04)
+
+The library's output is bit-identical to 0.10.0 on every device that ran it
+correctly before; on lavapipe `softSqrt` of a subnormal is now right.
+
+- `bx_basins`: dense basin merging is the default path. Basins are numbered
+  densely (`bxDenseMark`, `bxDenseCount`, `bxDenseLabel`) and the edges
+  between basins listed once (`bxDenseEdge`, `bxDenseOutlet`; 2 words per
+  edge, the basins looked up per round); each Borůvka round then runs on the
+  M + 1 nodes and the live edges only (kernels `bc_*`, every flag of
+  `bn_edges`: raw keys, caller edge keys, outlets). Same W, spanning-tree
+  edges, rounds and pointer jumps as `bn_*`, which stay in the library and are
+  the reference in the harness (`FillBasinsSparse`, command `dense`). Sparse
+  outputs on request (`bc_rootof`, `bc_sparse_*`). At 4096² the fill is
+  71–81% faster; the GPU-driven version (`RecordFillBasins`) uses the shared
+  scratch plan and reports more basins or edges than it holds through the
+  status word.
+- `bx_softmath`: `softSqrtBits` selects sqrt(±0) = ±0 at the end instead of
+  returning early. With the early return lavapipe (Mesa 26.3.1) returned the
+  input for every subnormal input taken from push constants; AMD and NVIDIA
+  were right. Same bits on every device.
+- `bk_sweep` (round 11 probe, tiles in four colours) removed again: slower on
+  AMD, and not worth a second flat-distance kernel (REPORT.md, round 11).
+- Harness: `RecordJumps` can bind a third buffer and take its group count
+  from indirect arguments (`bc_groups`).
+
 ## 0.10.0 (2026-12-04)
 
 The library's output is bit-identical to 0.9.0: the changed functions give

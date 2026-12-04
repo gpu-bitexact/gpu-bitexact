@@ -171,15 +171,13 @@ public sealed partial class Depressions : IDisposable
 
     /// <summary>W keys into <paramref name="W"/> by basin merging; returns the
     /// Borůvka rounds; <paramref name="jumps"/> = pointer-jumping rounds.</summary>
-    /// <summary>Basin of every cell (O = count) and basin state (node, a) of the last FillBasins call.</summary>
-    public GpuBuffer BasinOfCell => _bnTemps![2];
-    public GpuBuffer BasinState => _bnTemps![3];
 
     /// <summary>With <paramref name="mst"/> set, runs Borůvka on the raw saddle keys
     /// max(h(u), h(v)) instead and appends the spanning-tree edges to it (W is not written).
     /// <paramref name="edgeKeys"/> (4 per cell) and <paramref name="outlets"/> (outlet
     /// level per cell, INF = none) select the library's BX_EDGE_KEYS and BX_OUTLETS.</summary>
-    public int FillBasins(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps, GpuBuffer? mst = null,
+    /// The sparse path (bn_*): the reference for FillBasins (dense, bc_*), bit for bit.
+    public int FillBasinsSparse(GpuBuffer hk, GpuBuffer W, int log2W, out int jumps, GpuBuffer? mst = null,
                           GpuBuffer? edgeKeys = null, GpuBuffer? outlets = null)
     {
         int n = 1 << (2 * log2W), N = n + 1;
@@ -228,6 +226,7 @@ public sealed partial class Depressions : IDisposable
             if (rounds > 64) throw new InvalidOperationException("basin merging did not finish");
         }
         if (mst is null) Run([new(Bn("bn_final"), [hk, cb, bs, W], pc, g)]);
+        SparseBasinOfCell = cb; SparseBasinState = bs;
         return rounds;
     }
 

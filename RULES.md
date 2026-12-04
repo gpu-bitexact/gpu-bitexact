@@ -782,6 +782,14 @@ Rules can be broken by a driver update. Ship a self-test:
     every device that could run it, the two LLPC devices included (with and
     without RTE: it uses no softExp2).
   - A device without `shaderRoundingModeRTEFloat32` is rejected outright.
+- Integer code is not safe from the driver's compiler either. [measured]
+  lavapipe (Mesa 26.3.1, LLVM 23) returned the input of `softSqrtBits` for
+  every subnormal input that came from push constants, while the same SPIR-V
+  with the input from a buffer or a constant was right, and AMD and NVIDIA
+  were right everywhere. The trigger was an early `return a` for ±0 at the top
+  of the function; computing the root and selecting ±0 at the end fixed it
+  with the same bits (REPORT.md, round 11). Only an exhaustive run over every
+  input found it: run the exhaustive sets on every device, software ones too.
 - A pass is per driver, not per GPU model. Run the probe again after a
   driver update.
 - `tools/SelfTest` prints this verdict for every Vulkan device of a machine

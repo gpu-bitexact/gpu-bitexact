@@ -32,7 +32,7 @@ WebGPU/WGSL, GLSL, Metal or D3D.
 | `bx_basins_cpu` | `CpuWords`, the pointer view of `IWords`, for `slangc -target cpp` / `sharedlib` builds only |
 | `bx_basins_kernels` | ready-to-compile GPU kernels for `bx_basins` (the one file here that declares bindings, see below) |
 
-`VERSION` holds the version of this directory (0.10.0: output bit-identical to 0.9.0; `gradNoise3Q` flushes only at the last lerp level, the first BFS frontier holds only sources with an equal neighbour, 24-bit factors in `softDivNormal`; 0.9.0: no code change; modules also declare DenormPreserve 32 where the device reports it, RULES §2; 0.8.0: `bxLoop` / `bn_loop` for GPU-driven loops, `softDivDet` and `softDivNormalDet` without hardware division; 0.7.0: RoundingModeRTE required; 0.6.0: `bx_basins` added).
+`VERSION` holds the version of this directory (0.11.0: output bit-identical to 0.10.0; basin merging on dense basin numbers and a list of the edges between basins (`bxDense*`, kernels `bc_*`), `softSqrtBits` without an early return for zero; 0.10.0: output bit-identical to 0.9.0; `gradNoise3Q` flushes only at the last lerp level, the first BFS frontier holds only sources with an equal neighbour, 24-bit factors in `softDivNormal`; 0.9.0: no code change; modules also declare DenormPreserve 32 where the device reports it, RULES §2; 0.8.0: `bxLoop` / `bn_loop` for GPU-driven loops, `softDivDet` and `softDivNormalDet` without hardware division; 0.7.0: RoundingModeRTE required; 0.6.0: `bx_basins` added).
 Replace the directory as a whole.
 
 Defines (all optional):
