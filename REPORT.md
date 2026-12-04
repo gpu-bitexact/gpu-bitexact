@@ -1,3 +1,36 @@
+# Report, round 15 (2026-12-04): less inlined division code
+
+**Answer.** Library 0.13.1 makes the two hydrology entry points of round
+14 build 3 times faster on the 5070 Ti (621.47): 99 → 34 s and
+101 → 34 s per pipeline. The output is bit-identical to 0.13.0.
+- `softDivFast` inlines its exact slow path once instead of three times.
+- `softDivNormal` drops its slow path: the bit-exact estimate with two
+  Newton steps is always within the one correction step.
+
+After full inlining, each entry point falls from 3.4 to 2.3 MB, and its
+copies of the slow path from 476 to 160. Data:
+[results](results/2026-12-04-round15-division-inlining.md).
+
+## R15.1 Why dropping the slow path is safe
+
+The estimates use only add, sub and mul, so they are the same on every
+device, and the CPU counts them:
+- over 2^32 significand pairs, the EST 2 estimate (two Newton steps) is
+  never more than one ulp off;
+- in the exhaustive kernels and at the top of the binade, it never reaches
+  2.0, so the new clamp to 24 bits does not change a result.
+
+Every soft division, on all 2^32 inputs on lavapipe, Intel and the 5070 Ti,
+gave 0 mismatches. This is a measurement over 2^32 of the 2^46 significand
+pairs, not a proof. The hardware-estimate versions keep their slow path.
+
+## R15.2 Speed
+
+64 chained divisions per thread, 5070 Ti: `softDivNormal` takes 121 µs,
+against 156 µs in 0.13.0 (−22%); `softDivFast` is unchanged (171 against
+173 µs). EST 2 with one step was faster than EST 3 with two steps on all
+three devices (Intel 2311 against 2971 µs), so it is the default.
+
 # Report, round 14 (2026-12-04): division without hardware division
 
 **Answer.** The 5070 Ti compiler crash of round 13 is a bug in driver
@@ -54,6 +87,8 @@ Two entry points of the application's hydrology module take about 200 s
 each to build on the 5070 Ti with 621.47. Each is 3.4 MB of SPIR-V after
 full inlining. Larger entry points of another module build in 2 s, so the
 time does not follow the size alone. The cause was not investigated.
+(Round 15: the 200 s was the process's wall time, which includes a warm-up
+build; the timed build was about 100 s.)
 
 # Report, round 13 (2026-12-04): a second machine, Blackwell and Intel
 

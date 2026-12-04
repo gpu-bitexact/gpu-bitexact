@@ -249,6 +249,15 @@ public uint4 bDivNormalDet(uint i, uint iters, uint seed)
     return uint4(u(q), 0u, 0u, 0u);
 }
 
+// Round 15: softDivNormal's two candidate configurations, no slow path.
+public uint4 bDivNormalEst<let EST : int, let STEPS : int>(uint i, uint iters, uint seed)
+{
+    float a = benchA(i, seed), b = benchB(i, seed), q = a;
+    uint p;
+    for (uint k = 0u; k < iters; k++) q = asfloat(softDivNormalEstPath<EST, STEPS>(asuint(a), asuint(q + b), p));
+    return uint4(u(q), 0u, 0u, 0u);
+}
+
 // Round 14: the hardware-estimate versions (the previous defaults).
 public uint4 bDivFastHw(uint i, uint iters, uint seed)
 {
@@ -517,6 +526,22 @@ public uint4 xFastHw(uint bits)
     uint d1 = softDivFastHwPath(a1, bits, p1);
     uint n0 = divInContract(bits, pcg(bits)) ? softDivNormalHwPath(bits, pcg(bits), p2) : 0u;
     return uint4(d0, d1, n0, p0 | (p1 << 2u) | (p2 << 4u));
+}
+
+// Round 15: softDivNormal without the slow path, both configurations (EST 2
+// with one correction step, EST 3 with two) on every bit pattern as dividend
+// and as divisor; 0 outside the contract. An input that needed the slow path
+// would show as a mismatch.
+public uint4 xDivN2(uint bits)
+{
+    uint a0 = bits, b0 = pcg(bits), a1 = pcg(bits ^ 0x9E3779B9u), b1 = bits;
+    bool c0 = divInContract(a0, b0), c1 = divInContract(a1, b1);
+    uint p;
+    uint e0 = c0 ? softDivNormalEstPath<2, 1>(a0, b0, p) : 0u;
+    uint e1 = c1 ? softDivNormalEstPath<2, 1>(a1, b1, p) : 0u;
+    uint f0 = c0 ? softDivNormalEstPath<3, 2>(a0, b0, p) : 0u;
+    uint f1 = c1 ? softDivNormalEstPath<3, 2>(a1, b1, p) : 0u;
+    return uint4(e0, e1, f0, f1);
 }
 
 // The contract variants on every bit pattern as dividend / divisor (other

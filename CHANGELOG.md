@@ -5,6 +5,26 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
+## 0.13.1 (2026-12-04)
+
+Output bit-identical to 0.13.0 (all 2^32 inputs of every soft division on
+lavapipe, Intel iGPU and RTX 5070 Ti; the Slang CPU builds).
+
+- `softDivFast`: one call of the slow path at the end instead of three
+  early returns, so each use inlines the long division once; the candidate
+  is clamped to 24 bits and the remainder product masked, as in
+  `softDivNormal`. In an application's two largest hydrology kernels this
+  takes the inlined `softDivBits` copies from 476 to 160 and the SPIR-V
+  from 3.4 to 2.3 MB, and their pipeline build time on the RTX 5070 Ti
+  (621.47) from 99 / 101 s to 34 s.
+- `softDivNormal`: no slow path. The estimate is the `softDivDet` one with
+  one correction step (`BX_DIVN_EST`, default 2; 3 = one Newton step and
+  two correction steps). Over all 2^23 divisor significands × 512 hashed
+  dividends the estimate was never further off than the steps correct, and
+  all 2^32 inputs match. On the RTX 5070 Ti 22% faster than 0.13.0.
+- Harness: `divest --clamp`, kernels `x_divn2`, `b_div_normal_e2s1`,
+  `b_div_normal_e3s2`, `exhaustive --set divn2`.
+
 ## 0.13.0 (2026-12-04)
 
 Output bit-identical to 0.12.0 (all 2^32 inputs of every soft division, on

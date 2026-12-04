@@ -12,7 +12,7 @@ namespace BitExactCheck;
 /// </summary>
 public static class DivBench
 {
-    public static readonly string[] Default = ["b_div_hw", "b_div_fast_hw", "b_div_fast", "b_div_det", "b_div_normal_hw", "b_div_normal", "b_div_normal_det", "b_div_rcp"];
+    public static readonly string[] Default = ["b_div_hw", "b_div_fast_hw", "b_div_fast", "b_div_det", "b_div_normal_hw", "b_div_normal", "b_div_normal_det", "b_div_normal_e2s1", "b_div_normal_e3s2", "b_div_rcp"];
 
     public static string Run(GpuDevice dev, byte[] spirv, string variant, string[] kernels, int repeats, Action<string> log)
     {
