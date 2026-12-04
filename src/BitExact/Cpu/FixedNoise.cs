@@ -52,9 +52,11 @@ public static class FixedNoise
         return LerpZ(a, b, w);
     }
 
-    // Round 11 probe: gradNoise3QLean of bx_noise (ftz() only at the last
-    // level). Every plain float result goes through S(), which counts
-    // subnormal results in `sub` (the claim is that there are none).
+    // GradNoise3Q / Fbm3Q above flush after every operation and stay the
+    // reference. GradNoise3QLean / Fbm3QLean mirror bx_noise's gradNoise3Q /
+    // fbm3Q since round 11 (ftz() only at the last lerp level). Every plain
+    // float result goes through S(), which counts subnormal results in `sub`
+    // (the claim is that there are none).
     static float S(float x, ref long sub)
     {
         uint m = U(x) & 0x7FFFFFFFu;

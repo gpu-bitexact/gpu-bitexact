@@ -1,3 +1,75 @@
+# Report, round 11 (2026-12-04): cheaper kernels with the same bits
+
+**Answer.** Five probes, all bit-identical on lavapipe, the AMD iGPU and the
+RTX 3080 Ti. Three are faster and replace the originals in library 0.10.0;
+two are not faster and were removed again. Data:
+[first batch](results/2026-12-04-round11-probes.md),
+[second batch](results/2026-12-04-round11-batch2.md).
+
+| change | bits | AMD | RTX 3080 Ti | in 0.10.0 |
+|---|---|---|---|---|
+| first BFS frontier: only sources with an equal-W neighbour, aggregated per workgroup (`fd_init`) | dist = CPU BFS | init kernel −57%, BFS −7% (4096²) | init kernel −47%, BFS level | yes |
+| `gradNoise3Q`: no flush at lerp levels 1 and 2 | all 2^32 inputs = | fBm −24% | fBm −32% | yes |
+| `softDivNormal`: 24-bit factors, d × m as a select | all 2^32 inputs = | −7% | level | yes |
+| Borůvka edge atomics skipped when the key cannot win (plain, 32-bit or 64-bit atomic load) | W, basin state, spill tree = | +0.7 to +2.1% | −1.7 to +1.2% | no |
+| `softDivDetE`: estimate from a degree-5 polynomial, one correction of up to 3 ulp | all 2^32 inputs =, 0 fallbacks | +20% | +23% | no |
+
+## R11.1 Why the noise flushes were dead
+
+`gradNoise3Q` works on a 16-bit fraction, so every operand is a multiple of
+2^-16 or a fade weight of one:
+
+- the fade weight of a multiple of 2^-16 is 0 or at least about 2^-44.7;
+- a gradient value is an exact multiple of 2^-16;
+- a first-level lerp is 0 or at least about 2^-61;
+- a second-level difference is 0 or at least 2^-64, a product at least about
+  2^-108.7, a sum 0 or at least 2^-108.7.
+
+None of these is subnormal, so their flushes never fired. The third level can
+reach about 2^-131 and keeps its flushes. A difference that is exactly zero
+can now be −0 where the flush gave +0; that changes no non-zero result, and
+the final flush turns −0 into +0. The C# version that flushes after every
+operation stays the reference: all 2^32 inputs of `x_noiseq` agree, on the
+CPU (0 subnormal results counted), on lavapipe (which flushes), on AMD and
+on NVIDIA.
+
+## R11.2 Why the two other probes were dropped
+
+- **Edge pruning.** Each thread of `bn_edges` makes up to two 64-bit atomic
+  minima. Reading the slot first and skipping a key that cannot win is safe
+  (slots only fall during a round; a two-word read could tear low, so the
+  whole-key test needs a 64-bit atomic load). It saves atomics in the first
+  round only, and the extra load costs as much: no gain on either GPU.
+- **`softDivDetE`.** Its estimate is more accurate than `softDivDet`'s (0 / 1 /
+  2 ulp: 5137419 / 3220053 / 31136 of 2^23 significands, against 4834304 /
+  3472997 / 81307), and it never needed the slow path. But on AMD its fast
+  path is about 64 instructions against 45: the polynomial and Newton step
+  cost as much as the old estimate, and the three-threshold correction more
+  than the old ±1 step. The two quarter-rate `v_mul_lo_u32` it saves do not
+  make up for that.
+
+## R11.3 24-bit multiplies on AMD
+
+In `softDivNormal` both factors of q × mb are below 2^24, but AMD's compiler
+only saw it for q (clamped by `min`). With `& 0xFFFFFF` on both it uses
+`v_mul_u32_u24` (full rate) instead of `v_mul_lo_u32` (quarter rate). The
+step d × m with d in {−1, 0, 1} is now a select, in every correction loop.
+
+## R11.4 Second batch: dense basin merging, swept tiles (probes)
+
+Both give the same bits as the kernels they would replace, on lavapipe, AMD
+and the 3080 Ti; neither is in the default path yet.
+
+| probe | AMD, 4096² | RTX 3080 Ti, 4096² | memory, 4096² |
+|---|---|---|---|
+| Borůvka on dense basin numbers and a list of the edges between basins (`bc_*`) against `bn_*` | fill 983 → 286 ms (−71%) | fill 46.2 → 8.6 ms (−81%) | 1024 → 555 MiB with h and W |
+| flat distance by swept tiles in four colours (`bk_sweep`) against `bk_relax` / BFS | 1324 ms against 561 / 332 | 29.0 ms against 57.5 / 51.9 | same |
+
+The dense version keeps the original edge index in every slot key and
+computes fill keys exactly as `bn_edges` does, so it needs no new claim
+about the keys. On this map 34.7% of the grid edges join two D8 basins (the
+basins average 75 cells), so the edge lists are the largest buffers.
+
 # Report, round 9 (2026-11-30): every loop GPU-driven, LLPC passes with RTE, CI
 
 **Answer.** AMD's LLPC compiler passes the self-test once RoundingModeRTE

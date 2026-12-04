@@ -28,7 +28,7 @@ public static class AuditCheck
         Row("selftest.precise (built with -DBX_AUDIT)", Load("selftest.precise.spv"), null, true);
         Row("kernels.audit", Load("kernels.audit.spv"), ["probe"], true);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_softfast", "t_transc", "t_noiseq", "b_div_dekker", "x_det", "x_det2"], true);
-        Row("kernels.audit (round 11 probes)", Load("kernels.audit.spv"), ["x_noiseq", "b_fbmq_lean", "x_ddete", "b_div_det_e", "b_div_normal_m"], true);
+        Row("kernels.audit", Load("kernels.audit.spv"), ["x_noiseq", "x_divn", "x_ddet", "b_div_normal"], true);
         Row("kernels.precise (estimates inlined)", Load("kernels.precise.spv"), ["t_softfast"], false);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_hwmath"], false);
         Row("kernels.audit", Load("kernels.audit.spv"), ["t_reduce"], false);

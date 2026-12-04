@@ -38,15 +38,6 @@ if (opts.TryGetValue("pipeline-variant", out var pv)) Shaders.Pipeline = pv;
 // The harness compiles many variants: driver disk caches off unless --driver-cache keep|<dir>.
 Console.WriteLine(DriverShaderCache.Apply(opts.GetValueOrDefault("driver-cache")));
 int repeats = int.Parse(opts.GetValueOrDefault("repeats", "50"));
-// Round 11 variants for any command that fills basins or computes flat distances:
-// --flat-init fd_init|fd_init_f, --edges plain|pa (BX_PRUNE with a plain or an atomic load).
-if (opts.TryGetValue("flat-init", out var fiv)) Depressions.DefaultFlatInit = fiv;
-if (opts.TryGetValue("edges", out var edv))
-    (Depressions.DefaultEdges, Depressions.DefaultEdgeBits) = edv switch
-    {
-        "plain" => ("bn_edges", 8u), "pa" => ("bn_edges_pa", 0u), "pa64" => ("bn_edges_pa64", 0u), "none" => ("bn_edges", 0u),
-        _ => throw new ArgumentException($"--edges plain|pa|pa64|none: {edv}"),
-    };
 
 // Extra Vulkan drivers for this process only (e.g. a software implementation
 // unpacked somewhere, never installed): --add-icd adds to the system drivers,
@@ -202,28 +193,39 @@ switch (cmd)
             foreach (var r in rows) Out(r);
             break;
         }
-    case "r11":
+    case "dense":
         {
-            // --probes a,b  --sizes 10,12  --repeats 5
+            // --sizes 10,12 --repeats 3: basin merging on dense basin numbers (bc_*) against bn_*
             var sizes = opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse).ToArray();
-            int reps = int.Parse(opts.GetValueOrDefault("repeats", "5"));
-            var probes = opts.GetValueOrDefault("probes", "ab").ToHashSet();
-            if (probes.Contains('C')) { Out("#### Noise without the dead ftz(): CPU"); Out(); Out(R11Noise.CpuExhaustive(Console.WriteLine)); Out(); }
-            if (probes.Contains('D')) { Out("#### softDivDetE: CPU"); Out(); Out(R11Div.Cpu(Console.WriteLine)); Out(); }
-            if (probes.Contains('C') || probes.Contains('D')) { if (opts.TryGetValue("out", out var po)) File.WriteAllText(po, md.ToString()); if (!opts.ContainsKey("device")) break; }
+            int reps = int.Parse(opts.GetValueOrDefault("repeats", "3"));
+            Out("## Basin merging: dense basin numbers and the edges between basins (bc_*) against bn_*");
+            Out();
             using var ctx = new VkContext(apis[^1], validation);
             foreach (int i in DeviceIndices(ctx))
             {
                 using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
                 Out($"### {dev.Info.Name} ({dev.Info.DriverInfo}), API {Vk.VersionString(apis[^1])}");
                 Out();
-                if (probes.Contains('a') || probes.Contains('b')) Out(Depressions.R11Basins(dev, sizes, reps, Console.WriteLine));
-                if (probes.Contains('c')) { Out(R11Noise.Bench(dev, dev.LoadModule(Shaders.Load(opts.GetValueOrDefault("variant", "precise"))), Math.Max(reps, 5))); Out(); }
-                if (probes.Contains('d')) { Out(R11Div.Bench(dev, dev.LoadModule(Shaders.Load(opts.GetValueOrDefault("variant", "precise"))), Math.Max(reps, 5))); Out(); }
+                Out(Depressions.DenseReport(dev, sizes, reps, Console.WriteLine));
             }
             break;
-        }
-    case "spvstats":
+        }    case "sweep":
+        {
+            // --sizes 10,12 --repeats 3: flat distance by four-colour swept tiles (bk_sweep) against bk_relax, BFS, CPU
+            var sizes = opts.GetValueOrDefault("sizes", "10,12").Split(',').Select(int.Parse).ToArray();
+            int reps = int.Parse(opts.GetValueOrDefault("repeats", "3"));
+            Out("## Flat distance: four-colour swept tiles (bk_sweep) against bk_relax and the breadth-first search");
+            Out();
+            using var ctx = new VkContext(apis[^1], validation);
+            foreach (int i in DeviceIndices(ctx))
+            {
+                using var dev = ctx.Open(i, new DeviceOptions(Int64Atomics: true));
+                Out($"### {dev.Info.Name} ({dev.Info.DriverInfo}), API {Vk.VersionString(apis[^1])}");
+                Out();
+                Out(Depressions.SweepReport(dev, sizes, reps, Console.WriteLine));
+            }
+            break;
+        }    case "spvstats":
         {
             // --spv a,b --entry x --top 5 --warn-mb 2 --fail-mb 4 --compile (needs --device)
             Out("## SPIR-V size per entry point after full inlining");
@@ -876,6 +878,11 @@ void Exhaustive()
     var sets = opts.GetValueOrDefault("set", "unary,fast,transc").Split(',');
     Out("## Exhaustive checks (all 2^32 inputs, precise variant)");
     Out();
+    if (sets.Contains("noiseqcpu"))
+    {
+        Out("- " + NoiseExhaustive.CpuExhaustive(Console.WriteLine));
+        if (!opts.ContainsKey("device")) return;
+    }
     using var ctx = new VkContext(apis[^1], validation);
     foreach (int i in DeviceIndices(ctx))
     {
@@ -895,10 +902,8 @@ void Exhaustive()
             Out("- " + ExhaustiveRun.Run(dev, module, "x_det", ["detRcp(x)", "detSqrt(x)", "detRsqrt(x)", "detDiv(x, h)"], ExhaustiveRun.DetRef, Console.WriteLine));
             Out("- " + ExhaustiveRun.Run(dev, module, "x_det2", ["detDiv(h, x)", "crDivDekker(x, h)", "crDivDekker(h, x)"], ExhaustiveRun.Det2Ref, Console.WriteLine));
         }
-        if (sets.Contains("ddete"))
-            Out("- " + ExhaustiveRun.Run(dev, module, "x_ddete", ["softDivDetE(x, pcg(x))", "softDivDetE(pcg(x'), x)", "softDivNormalM(x, pcg(x)) in contract"], R11Div.DDetERef, Console.WriteLine));
         if (sets.Contains("noiseq"))
-            Out("- " + ExhaustiveRun.Run(dev, module, "x_noiseq", ["gradNoise3QLean", "fbm3QLean (2 octaves)", "gradNoise3Q", "fbm3Q (2 octaves)"], R11Noise.OldRef, Console.WriteLine));
+            Out("- " + ExhaustiveRun.Run(dev, module, "x_noiseq", ["gradNoise3Q", "fbm3Q (2 octaves)"], NoiseExhaustive.Ref, Console.WriteLine));
         if (sets.Contains("transc"))
             Out("- " + ExhaustiveRun.Run(dev, module, "x_transc", ["softExp(x)", "softLog(x)", "softAtan2(x, h)", "softPow(x, h)"], null, Console.WriteLine));
     }

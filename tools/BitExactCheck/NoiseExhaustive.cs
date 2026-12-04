@@ -1,18 +1,18 @@
 using System.Diagnostics;
 using BitExact;
 using BitExact.Cpu;
-using BitExact.Vulkan;
 
 namespace BitExactCheck;
 
 /// <summary>
-/// Round 11 probe (c): gradNoise3Q / fbm3Q without the ftz() calls that the
-/// interval argument says cannot change a bit (gradNoise3QLean, fbm3QLean).
-/// Inputs of the exhaustive runs: every (fx, fy) pair of 16-bit fractions, fz
+/// Exhaustive checks of bx_noise's gradNoise3Q / fbm3Q, which since round 11
+/// flush only at the last lerp level, against FixedNoise.GradNoise3Q / Fbm3Q,
+/// which flush after every operation (the reference). Inputs: every (fx, fy)
+/// pair of 16-bit fractions, fz
 /// hashed (one input in 8 from {0, 1, 2, 0xFFFF}), cells and seed hashed;
 /// the same mapping as bx_kernels' noiseInput.
 /// </summary>
-public static class R11Noise
+public static class NoiseExhaustive
 {
     public static void Input(uint bits, out int cx, out int cy, out int cz, out uint fx, out uint fy, out uint fz, out uint seed)
     {
@@ -29,15 +29,16 @@ public static class R11Noise
 
     static uint U(float x) => BitConverter.SingleToUInt32Bits(x);
 
-    /// <summary>Reference for x_noiseq: the flushing originals in every lane (the lean lanes must equal them).</summary>
-    public static U4 OldRef(uint bits)
+    /// <summary>Reference for x_noiseq: the flushing C# versions.</summary>
+    public static U4 Ref(uint bits)
     {
         Input(bits, out int cx, out int cy, out int cz, out uint fx, out uint fy, out uint fz, out uint seed);
         uint g = U(FixedNoise.GradNoise3Q(cx, cy, cz, fx, fy, fz, seed)), f = U(FixedNoise.Fbm3Q(cx, cy, cz, fx, fy, fz, seed, 2));
-        return new(g, f, g, f);
+        return new(g, f, 0u, 0u);
     }
 
-    /// <summary>On the CPU (which does not flush): lean against the original over all 2^32 inputs,
+    /// <summary>On the CPU (which does not flush): the C# mirror of the library version (FixedNoise.GradNoise3QLean)
+    /// against the flushing reference over all 2^32 inputs,
     /// and the number of subnormal results among the lean version's plain float operations.</summary>
     public static string CpuExhaustive(Action<string> log)
     {
@@ -63,26 +64,9 @@ public static class R11Noise
             }
             Interlocked.Add(ref badG, bg); Interlocked.Add(ref badF, bf); Interlocked.Add(ref sub, s);
             int d = Interlocked.Increment(ref done);
-            if ((d & 0x0FFF) == 0) log($"  r11 noise CPU: {d}/{blocks} blocks, {sw.Elapsed.TotalSeconds:F0}s");
+            if ((d & 0x0FFF) == 0) log($"  noise CPU: {d}/{blocks} blocks, {sw.Elapsed.TotalSeconds:F0}s");
         });
         return $"CPU (C#, no flushing), all 2^32 inputs: gradNoise3QLean != gradNoise3Q: {badG}; fbm3QLean != fbm3Q (2 octaves): {badF}; " +
                $"subnormal results among the lean versions' plain float operations: {sub}{(first is null ? "" : $"; first: {first}")}; {sw.Elapsed.TotalSeconds:F0}s";
-    }
-
-    /// <summary>GPU time of fbm3Q against fbm3QLean, 8 octaves, 2^20 threads; median of the repeats, kernels interleaved.</summary>
-    public static string Bench(GpuDevice dev, ulong module, int repeats)
-    {
-        const uint n = 1u << 20;
-        using var outBuf = dev.CreateBuffer((ulong)n * 16, MemoryKind.DeviceOnly);
-        var names = new[] { "b_fbmq", "b_fbmq_lean" };
-        var pipes = names.Select(k => dev.Pipeline(module, k)).ToArray();
-        var t = names.Select(_ => new List<double>()).ToArray();
-        for (int k = 0; k < pipes.Length; k++) dev.Dispatch(pipes[k], null, outBuf, new KernelParams(n, 8, 0xF10Au, 0), n / 64);   // warm-up
-        for (int r = 0; r < repeats; r++)
-            for (int k = 0; k < pipes.Length; k++)
-                t[k].Add(dev.Dispatch(pipes[k], null, outBuf, new KernelParams(n, 8, 0xF10Au, 0), n / 64)[0]);
-        double M(List<double> xs) { var s = xs.OrderBy(x => x).ToArray(); return s[s.Length / 2]; }
-        double a = M(t[0]), b = M(t[1]);
-        return $"{dev.Info.Name}: fbm3Q 8 octaves × 2^20: {a:F0} µs; fbm3QLean {b:F0} µs ({(b / a - 1) * 100:+0;-0}%); median of {repeats}";
     }
 }

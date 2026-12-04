@@ -311,6 +311,226 @@ void bk_relax(uint3 lid3 : SV_GroupThreadID, uint3 gid3 : SV_GroupID)
     }
 }
 
+// ---- flat distance by active tiles in four colours, swept (bk_sweep).
+// The same fixed point as bk_relax, scheduled differently:
+//  * Tiles have colour (tx & 1) | (ty & 1) << 1 and round r runs only colour
+//    r & 3. Two tiles of one colour are a tile apart, so no tile's interior is
+//    in the halo of another tile of the same round: halos are read and
+//    interiors written with plain loads and stores, without races.
+//  * Inside a tile, four sweeps run at once on four copies (down, up, right,
+//    left; 32 threads each, one row or column per step), each taking
+//    d = min(d, d(neighbour) + 1) over the equal-W neighbours behind it, then
+//    the copies are combined by min. Repeated until nothing changes (at most
+//    SWEEP_MAX times; a tile that is still changing runs again 4 rounds
+//    later).
+//  * A lowered cell wakes only the neighbour tiles whose halo holds it, for
+//    the next round of their colour.
+// Every step lowers a value to the length of a real path, so the result is
+// the unique fixed point whatever the order (same bits as bk_relax and the
+// breadth-first search).
+//
+// Lists: 5 lists of (4 + tiles) words (word 0 = count, tiles from word 4),
+// round r appends to list (r + k) % 5 for round r + k (k = 1..4), then one
+// stamp word per tile (the round it is queued for, + 1).
+
+#define SWG 128
+static const uint SWEEP_MAX = 8u;
+groupshared uint sD[TH * TH];
+groupshared uint sS[4 * TH * TH];
+groupshared uint sMask[TS * TS];
+groupshared uint sWake, sMore;
+
+uint sweepInc(uint d) { return d == INF ? INF : d + 1u; }
+
+uint listBase(uint list, uint tiles) { return list * (4u + tiles); }
+
+void enqueueRound(RWByteAddressBuffer lists, uint tile, uint tiles, uint round)
+{
+    uint old;
+    lists.InterlockedMax((5u * (4u + tiles) + tile) * 4u, round + 1u, old);
+    if (old < round + 1u)
+    {
+        uint b = listBase(round % 5u, tiles), pos;
+        lists.InterlockedAdd(b * 4u, 1u, pos);
+        lists.Store((b + 4u + pos) * 4u, tile);
+    }
+}
+
+uint tileColour(uint tx, uint ty) { return (tx & 1u) | ((ty & 1u) << 1u); }
+
+// b0 = W keys -> b1 = dist (0 at sources, INF elsewhere); b3 = lists: every
+// tile with an INF cell, queued for round = its colour.
+KERNEL void bk_sseed(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= pc.count)
+        return;
+    int w = int(1u << pc.base);
+    int x = int(i) & (w - 1), y = int(i >> pc.base);
+    uint wi = ldu(b0, i);
+    bool source = x == 0 || y == 0 || x == w - 1 || y == w - 1;
+    for (int k = 0; k < 8 && !source; k++)
+        if (ldu(b0, uint((y + ndy(k)) * w + x + ndx(k))) < wi)
+            source = true;
+    stu(b1, i, source ? 0u : INF);
+    if (!source)
+    {
+        uint tpr = uint(w / TS), tx = uint(x / TS), ty = uint(y / TS);
+        enqueueRound(b3, ty * tpr + tx, tpr * tpr, tileColour(tx, ty));
+    }
+}
+
+// One thread, before round pc.seed: b2 = lists -> b3 = indirect (count of
+// list round % 5, 1, 1), word 4 = tiles still queued in any list; the list of
+// the previous round is emptied.
+KERNEL void bk_sargs(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x != 0u)
+        return;
+    uint w = 1u << pc.base, tpr = w / uint(TS), tiles = tpr * tpr, r = pc.seed;
+    if (r > 0u)
+        b2.Store(listBase((r - 1u) % 5u, tiles) * 4u, 0u);
+    uint total = 0u;
+    for (uint k = 0u; k < 5u; k++)
+        total += b2.Load(listBase(k, tiles) * 4u);
+    b3.Store3(0u, uint3(b2.Load(listBase(r % 5u, tiles) * 4u), 1u, 1u));
+    b3.Store(16u, total);
+}
+
+// Round pc.seed (colour pc.seed & 3): b0 = W keys, b1 = dist, b2 = lists.
+[shader("compute")][numthreads(SWG, 1, 1)]
+void bk_sweep(uint3 lid3 : SV_GroupThreadID, uint3 gid3 : SV_GroupID)
+{
+    uint lid = lid3.x;
+    int w = int(1u << pc.base);
+    uint tpr = uint(w / TS), tiles = tpr * tpr, round = pc.seed;
+    uint tile = b2.Load((listBase(round % 5u, tiles) + 4u + gid3.x) * 4u);
+    int tx = int(tile % tpr), ty = int(tile / tpr);
+    int ox = tx * TS - 1, oy = ty * TS - 1;
+    // Load dist and W (W in the first copy for now).
+    for (uint s = lid; s < uint(TH * TH); s += uint(SWG))
+    {
+        int gx = ox + int(s % uint(TH)), gy = oy + int(s / uint(TH));
+        bool inside = gx >= 0 && gy >= 0 && gx < w && gy < w;
+        uint gi = uint(gy * w + gx);
+        sD[s] = inside ? ldu(b1, gi) : INF;
+        sS[s] = inside ? ldu(b0, gi) : INF;
+    }
+    if (lid == 0u)
+        sWake = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    // Mask of the equal-W neighbours inside the map, bit k = neighbour k.
+    for (uint c = lid; c < uint(TS * TS); c += uint(SWG))
+    {
+        int lx = int(c % uint(TS)) + 1, ly = int(c / uint(TS)) + 1;
+        int gx = ox + lx, gy = oy + ly;
+        uint wc = sS[ly * TH + lx], m = 0u;
+        for (int k = 0; k < 8; k++)
+        {
+            int nx = gx + ndx(k), ny = gy + ndy(k);
+            if (nx >= 0 && ny >= 0 && nx < w && ny < w && sS[(ly + ndy(k)) * TH + lx + ndx(k)] == wc)
+                m |= 1u << uint(k);
+        }
+        sMask[c] = m;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint q = lid >> 5u, lane = lid & 31u;
+    bool stable = false;
+    for (uint it = 0u; it < SWEEP_MAX; it++)
+    {
+        for (uint s = lid; s < uint(TH * TH); s += uint(SWG))
+        {
+            uint v = sD[s];
+            sS[s] = v;
+            sS[TH * TH + s] = v;
+            sS[2 * TH * TH + s] = v;
+            sS[3 * TH * TH + s] = v;
+        }
+        if (lid == 0u)
+            sMore = 0u;
+        GroupMemoryBarrierWithGroupSync();
+        uint cb = q * uint(TH * TH);
+        for (uint step = 0u; step < uint(TS); step++)
+        {
+            // q 0: rows downwards (reads row y - 1: k = 3, 6, 7); q 1: rows upwards
+            // (row y + 1: k = 2, 4, 5); q 2: columns rightwards (column x - 1:
+            // k = 1, 5, 7); q 3: columns leftwards (column x + 1: k = 0, 4, 6).
+            int lx, ly;
+            if (q < 2u) { lx = int(lane) + 1; ly = q == 0u ? int(step) + 1 : TS - int(step); }
+            else { ly = int(lane) + 1; lx = q == 2u ? int(step) + 1 : TS - int(step); }
+            uint m = sMask[uint(ly - 1) * uint(TS) + uint(lx - 1)];
+            uint si = uint(ly * TH + lx);
+            uint d = sS[cb + si];
+            uint ka = q == 0u ? 3u : q == 1u ? 2u : q == 2u ? 1u : 0u;
+            uint kb = q == 0u ? 6u : q == 1u ? 4u : q == 2u ? 5u : 4u;
+            uint kc = q == 0u ? 7u : q == 1u ? 5u : q == 2u ? 7u : 6u;
+            if ((m & (1u << ka)) != 0u) d = min(d, sweepInc(sS[cb + uint((ly + ndy(int(ka))) * TH + lx + ndx(int(ka)))]));
+            if ((m & (1u << kb)) != 0u) d = min(d, sweepInc(sS[cb + uint((ly + ndy(int(kb))) * TH + lx + ndx(int(kb)))]));
+            if ((m & (1u << kc)) != 0u) d = min(d, sweepInc(sS[cb + uint((ly + ndy(int(kc))) * TH + lx + ndx(int(kc)))]));
+            sS[cb + si] = d;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint more = 0u;
+        for (uint c = lid; c < uint(TS * TS); c += uint(SWG))
+        {
+            int lx = int(c % uint(TS)) + 1, ly = int(c / uint(TS)) + 1;
+            uint si = uint(ly * TH + lx);
+            uint v = min(min(sS[si], sS[TH * TH + si]), min(sS[2 * TH * TH + si], sS[3 * TH * TH + si]));
+            if (v < sD[si])
+            {
+                sD[si] = v;
+                more = 1u;
+            }
+        }
+        if (more != 0u)
+            InterlockedOr(sMore, 1u);
+        GroupMemoryBarrierWithGroupSync();
+        uint any = sMore;
+        GroupMemoryBarrierWithGroupSync();
+        if (any == 0u)
+        {
+            stable = true;
+            break;
+        }
+    }
+    // Write the lowered interior cells; note the neighbour tiles whose halo holds one.
+    uint wake = 0u;
+    for (uint c = lid; c < uint(TS * TS); c += uint(SWG))
+    {
+        int lx = int(c % uint(TS)) + 1, ly = int(c / uint(TS)) + 1;
+        uint gi = uint((oy + ly) * w + ox + lx);
+        uint v = sD[ly * TH + lx];
+        if (v < ldu(b1, gi))
+        {
+            stu(b1, gi, v);
+            int sx = lx == 1 ? -1 : lx == TS ? 1 : 0, sy = ly == 1 ? -1 : ly == TS ? 1 : 0;
+            if (sx != 0) wake |= 1u << uint(4 + sx);
+            if (sy != 0) wake |= 1u << uint(4 + 3 * sy);
+            if (sx != 0 && sy != 0) wake |= 1u << uint(4 + 3 * sy + sx);
+        }
+    }
+    if (wake != 0u)
+        InterlockedOr(sWake, wake);
+    GroupMemoryBarrierWithGroupSync();
+    if (lid == 0u)
+    {
+        uint col = uint(round & 3u);
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if ((sWake & (1u << uint(4 + 3 * dy + dx))) == 0u || (dx == 0 && dy == 0))
+                    continue;
+                int nx = tx + dx, ny = ty + dy;
+                if (nx < 0 || ny < 0 || nx >= int(tpr) || ny >= int(tpr))
+                    continue;
+                uint nc = tileColour(uint(nx), uint(ny));
+                enqueueRound(b2, uint(ny) * tpr + uint(nx), tiles, round + ((nc - col) & 3u));
+            }
+        if (!stable)
+            enqueueRound(b2, tile, tiles, round + 4u);
+    }
+}
+
 // b1[i] = pc.seed for i < count (clearing and constant fills).
 KERNEL void t_fill(uint3 id : SV_DispatchThreadID)
 {

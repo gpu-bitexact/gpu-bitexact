@@ -292,7 +292,7 @@ uint softDivFastImpl<let EST : int>(uint a, uint b, out uint path)
     {
         int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
         q += uint(d);
-        r -= d * m;
+        r -= d > 0 ? m : (d < 0 ? -m : 0);              // d * m without a multiply
     }
     // |2r| == m (an exact tie) is impossible: a quotient of two 24-bit
     // significands is never halfway between two 24-bit values.
@@ -303,84 +303,6 @@ uint softDivFastImpl<let EST : int>(uint a, uint b, out uint path)
     return ((a ^ b) & SIGN_BIT) | ((uint(exp - 1) << 23) + q); // q == 2^24 carries into the exponent
 }
 
-// ---- Round 11 probe: softDivDet with a shorter estimate and a wider step.
-//
-// rcpEstEstrin5: 1/m for m in [1, 2). A degree-5 polynomial in t = m - 1.5
-// (exact: Sterbenz), Estrin grouping, then one Newton step. Only add, sub
-// and mul on normal numbers, so the estimate is bit-exact on every device.
-public float rcpEstEstrin5(float m)
-{
-    float t = m - 1.5f;
-    float t2 = t * t;
-    float t4 = t2 * t2;
-    float p01 = asfloat(0x3F2AACE4u) + t * asfloat(0xBEE3912Eu);
-    float p23 = asfloat(0x3E96757Au) + t * asfloat(0xBE489CE6u);
-    float p45 = asfloat(0x3E2079A3u) + t * asfloat(0xBDD5F5E6u);
-    float y0 = (p01 + t2 * p23) + t4 * p45;
-    return y0 * (2.0f - m * y0);
-}
-
-// Same contract and results as softDivDetBits (correctly rounded, every
-// input). The candidate n0 * rcpEstEstrin5(d0) is moved by up to 3 ulps in
-// one branchless step (|r| / mb rounded to nearest, from comparisons and
-// shifts); a candidate still off takes the exact slow path. The remainder
-// needs one integer multiply of two 24-bit factors (low 32 bits), masked to
-// 24 bits so that a compiler can use a 24-bit multiplier.
-public uint softDivDetEPath(uint a, uint b, out uint path)
-{
-    path = 1u;
-    uint ea = (a >> 23) & 0xFFu, eb = (b >> 23) & 0xFFu;
-    if (ea - 1u >= 254u || eb - 1u >= 254u)
-        return softDivBits(a, b);
-    uint fa = a & MANT_MASK, fb = b & MANT_MASK;
-    bool lo = fa < fb;
-    int exp = int(ea) - int(eb) + (lo ? 126 : 127);
-    if (uint(exp - 1) >= 254u)
-        return softDivBits(a, b);
-    uint num = (fa | HIDDEN) << (lo ? 1u : 0u);
-    uint mb = fb | HIDDEN;
-    float n0 = asfloat((lo ? 0x40000000u : 0x3F800000u) | fa);
-    float q0 = n0 * rcpEstEstrin5(asfloat(0x3F800000u | fb));
-    uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
-    int r = int((num << 23u) - (q & 0x00FFFFFFu) * (mb & 0x00FFFFFFu));
-    bool neg = r < 0;
-    uint ar2 = (neg ? 0u - uint(r) : uint(r)) << 1u;
-    uint ad = (ar2 > mb ? 1u : 0u) + (ar2 > mb + (mb << 1u) ? 1u : 0u) + (ar2 > mb + (mb << 2u) ? 1u : 0u);
-    uint dm = ((ad & 1u) != 0u ? mb : 0u) + ((ad & 2u) != 0u ? (mb << 1u) : 0u);
-    q = neg ? q - ad : q + ad;
-    r = neg ? r + int(dm) : r - int(dm);
-    path = 2u;
-    if (((r < 0 ? 0u - uint(r) : uint(r)) << 1u) > mb)
-        return softDivBits(a, b);                       // still off: exact path
-    path = 0u;
-    return ((a ^ b) & SIGN_BIT) | ((uint(exp - 1) << 23) + q);
-}
-public uint softDivDetEBits(uint a, uint b) { uint p; return softDivDetEPath(a, b, p); }
-public float softDivDetE(float a, float b) { return asfloat(softDivDetEBits(asuint(a), asuint(b))); }
-
-// softDivNormalBits with the remainder's factors masked to 24 bits (they
-// already are: the probe asks whether the mask lets AMD's compiler use
-// v_mul_u32_u24 where min() alone did not). Same results.
-public uint softDivNormalMBits(uint a, uint b)
-{
-    uint fa = a & MANT_MASK, fb = b & MANT_MASK;
-    bool lo = fa < fb;
-    uint num = (fa | HIDDEN) << (lo ? 1u : 0u);
-    uint mb = fb | HIDDEN;
-    float q0 = hwDivEstimate(asfloat((lo ? 0x40000000u : 0x3F800000u) | fa), asfloat(0x3F800000u | fb));
-    uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
-    int m = int(mb);
-    int r = int((num << 23u) - (q & 0x00FFFFFFu) * (mb & 0x00FFFFFFu));
-    int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
-    q += uint(d);
-    r -= d * m;
-    if (2 * r > m || 2 * r < -m)
-        return softDivBits(a, b);
-    uint e = (((a >> 23) & 0xFFu) - ((b >> 23) & 0xFFu)) + (lo ? 125u : 126u);
-    return ((a ^ b) & SIGN_BIT) | ((e << 23) + q);
-}
-public float softDivNormalM(float a, float b) { return asfloat(softDivNormalMBits(asuint(a), asuint(b))); }
-
 // ---- Round 3: cheaper variants for callers that know their operands.
 //
 // softDivNormalBits: the contract is that a, b and a/b are normal (exponent
@@ -390,7 +312,8 @@ public float softDivNormalM(float a, float b) { return asfloat(softDivNormalMBit
 // contract the result is unspecified (but still the same on every device).
 //
 // The candidate is clamped to 24 bits so that compilers can use a 24-bit
-// multiplier for the remainder (q * mb with both factors < 2^24); a quotient
+// multiplier for the remainder (q * mb with both factors < 2^24, masked so
+// that the compiler sees it); a quotient
 // significand that rounds up to 2^24 is restored by the correction step.
 // RCP selects the estimate: 0 = hardware division of the significands,
 // 1 = significand times the hardware reciprocal (one more correction step),
@@ -430,13 +353,16 @@ uint softDivNormalImpl<let RCP : int, let STEPS : int>(uint a, uint b, out uint 
     float q0 = RCP == 2 ? divEstimate<2>(n0, d0) : RCP != 0 ? n0 * hwDivEstimate(1.0f, d0) : hwDivEstimate(n0, d0);
     uint q = min(asuint(q0) - 0x3F000000u, 0x00FFFFFFu);
     int m = int(mb);
-    int r = int((num << 23u) - q * mb);
+    // Both factors are below 2^24 already; the masks make that visible to the
+    // compiler, so AMD uses v_mul_u32_u24 (full rate) instead of v_mul_lo_u32
+    // (REPORT.md, round 11). Same bits.
+    int r = int((num << 23u) - (q & 0x00FFFFFFu) * (mb & 0x00FFFFFFu));
     [ForceUnroll]
     for (int k = 0; k < STEPS; k++)
     {
         int d = (2 * r > m ? 1 : 0) - (2 * r < -m ? 1 : 0);
         q += uint(d);
-        r -= d * m;
+        r -= d > 0 ? m : (d < 0 ? -m : 0);              // d * m without a multiply
     }
     path = 0u;
     if (2 * r > m || 2 * r < -m)

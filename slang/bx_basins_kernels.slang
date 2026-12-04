@@ -49,56 +49,6 @@ BX_KERNEL void bn_cache(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) 
 // [n] b0 = h keys (edge keys, 4 per cell, with BX_EDGE_KEYS), b1 = cell cache,
 // b2 = outlet levels (read with BX_OUTLETS only) -> b3 = slots.
 BX_KERNEL void bn_edges(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxBasinEdgesEx(id.x, bxG(), pc.mode, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), GpuWords(b3)); }
-// bn_edges with BX_PRUNE whose high-word reads are relaxed atomic loads
-// (OpAtomicLoad), so no plain load races with the atomics. b3 is read through
-// an aliased view of the same binding.
-[[vk::binding(3, 0)]] RWStructuredBuffer<Atomic<uint>> b3a;
-struct GpuAtomicLoadWords : IWords
-{
-    GpuWords w;
-    uint get(uint i) { return b3a[w.base + i].load(MemoryOrder.Relaxed); }
-    void set(uint i, uint v) { w.set(i, v); }
-    uint atomicAdd(uint i, uint v) { return w.atomicAdd(i, v); }
-    uint atomicMin(uint i, uint v) { return w.atomicMin(i, v); }
-    uint atomicCas(uint i, uint c, uint v) { return w.atomicCas(i, c, v); }
-    void atomicMin64(uint i, uint64_t v) { w.atomicMin64(i, v); }
-    uint64_t atomicLoad64(uint i) { return w.atomicLoad64(i); }
-    This at(uint offset) { GpuAtomicLoadWords r = this; r.w = w.at(offset); return r; }
-}
-
-// bn_edges with BX_PRUNE64: the whole slot read with one relaxed 64-bit
-// atomic load (OpAtomicLoad, Device scope) through an aliased view of b3.
-[[vk::binding(3, 0)]] RWStructuredBuffer<Atomic<uint64_t>> b3q;
-struct GpuAtomicLoad64Words : IWords
-{
-    GpuWords w;
-    uint get(uint i) { return w.get(i); }
-    void set(uint i, uint v) { w.set(i, v); }
-    uint atomicAdd(uint i, uint v) { return w.atomicAdd(i, v); }
-    uint atomicMin(uint i, uint v) { return w.atomicMin(i, v); }
-    uint atomicCas(uint i, uint c, uint v) { return w.atomicCas(i, c, v); }
-    void atomicMin64(uint i, uint64_t v) { w.atomicMin64(i, v); }
-    uint64_t atomicLoad64(uint i) { return b3q[(w.base + i) >> 1u].load(MemoryOrder.Relaxed); }
-    This at(uint offset) { GpuAtomicLoad64Words r = this; r.w = w.at(offset); return r; }
-}
-BX_KERNEL void bn_edges_pa64(uint3 id : SV_DispatchThreadID)
-{
-    if (id.x < pc.count)
-    {
-        GpuAtomicLoad64Words s;
-        s.w = GpuWords(b3);
-        bxBasinEdgesEx(id.x, bxG(), pc.mode | BX_PRUNE64, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), s);
-    }
-}
-BX_KERNEL void bn_edges_pa(uint3 id : SV_DispatchThreadID)
-{
-    if (id.x < pc.count)
-    {
-        GpuAtomicLoadWords s;
-        s.w = GpuWords(b3);
-        bxBasinEdgesEx(id.x, bxG(), pc.mode | BX_PRUNE, GpuWords(b0), GpuWords(b0), GpuWords(b2), GpuWords(b1), s);
-    }
-}
 // [N] b0 = slots, b1 = cell cache -> b2 = hook (3N); b3 = ctl.
 BX_KERNEL void bn_hook(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.count) bxBasinHook(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
 // [N] b0 = hook -> b1 = parent (2N); raw mode: b2 = spill-tree edge list.
@@ -129,8 +79,8 @@ BX_KERNEL void cc_hook(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bx
 BX_KERNEL void cc_jump(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxCompJump(id.x, GpuWords(b0), GpuWords(b1), GpuWords(b3)); }
 
 // Flat distance by breadth-first search. Frontiers: word 0 = count, cells from word 4.
-// [n] b0 = W keys -> b1 = dist, b2 = frontier (count must be 0 before).
-BX_KERNEL void fd_init(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxFlatInit(id.x, bxG(), GpuWords(b0), GpuWords(b1), GpuWords(b2)); }
+// [n] fd_init (below, after the groupshared arrays): b0 = W keys -> b1 = dist,
+// b2 = frontier (count must be 0 before).
 // [1] b2 = current frontier -> b3 = indirect group count; b1 = next frontier, count reset.
 BX_KERNEL void fd_args(uint3 id : SV_DispatchThreadID) { if (id.x == 0u) bxFlatArgs(uint(BX_WG), GpuWords(b2), GpuWords(b1), GpuWords(b3)); }
 
@@ -167,17 +117,16 @@ void fd_expand(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
         b3.Store((4u + bxNewBase + k) * 4u, bxNew[k]);
 }
 
-// [n] fd_init with bxFlatInitFiltered: same b1 = dist; b2 = frontier holds only
-// the sources with an equal-W neighbour, appended with one global atomic per
-// workgroup (count must be 0 before).
+// [n] b0 = W keys -> b1 = dist, b2 = first frontier (count must be 0 before):
+// bxFlatInitCell, the pushes appended with one global atomic per workgroup.
 [shader("compute")][numthreads(BX_WG, 1, 1)]
-void fd_init_f(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
+void fd_init(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
 {
     uint lid = lid3.x;
     if (lid == 0u)
         bxNewCount = 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (id.x < pc.count && bxFlatInitFiltered(id.x, bxG(), GpuWords(b0), GpuWords(b1)))
+    if (id.x < pc.count && bxFlatInitCell(id.x, bxG(), GpuWords(b0), GpuWords(b1)))
     {
         uint pos;
         InterlockedAdd(bxNewCount, 1u, pos);
@@ -189,4 +138,99 @@ void fd_init_f(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
     GroupMemoryBarrierWithGroupSync();
     if (lid < bxNewCount)
         b2.Store((4u + bxNewBase + lid) * 4u, bxNew[lid]);
+}
+
+// ---------------------------------------------------------- dense basin merging
+// bx_basins "dense basin merging": after bn_rcv / bn_jump_self, bc_mark, an
+// inclusive integer scan of the marks (primitives p_uscan_*) and bc_label give
+// dense basins; bc_extract lists the edges between basins once; each round
+// then works on M + 1 nodes and the live edges only. pc.seed = M.
+// [n] b0 = roots -> b1 = marks.
+BX_KERNEL void bc_mark(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxDenseMark(id.x, bxG(), GpuWords(b0), GpuWords(b1)); }
+// [1] b0 = rank -> b1 word 0 = M = rank[count - 1].
+BX_KERNEL void bc_count(uint3 id : SV_DispatchThreadID) { if (id.x == 0u) b1.Store(0u, b0.Load((pc.count - 1u) * 4u)); }
+// [n] b0 = roots, b1 = rank (inclusive scan of the marks) -> b2 = dense basin of cell.
+BX_KERNEL void bc_label(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxDenseLabel(id.x, bxG(), pc.seed, GpuWords(b0), GpuWords(b1), GpuWords(b2)); }
+// [M + 1] -> b1 = nodes: state.
+BX_KERNEL void bc_init(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxDenseInit(id.x, pc.seed, GpuWords(b1)); }
+// "nodes" buffer (4 (M + 1) words): state (node at j, a at M + 1 + j), then
+// the slots (2 words per node) from word 2 (M + 1).
+GpuWords bcSlots(RWByteAddressBuffer b) { return GpuWords(b).at(2u * (pc.seed + 1u)); }
+// [M + 1] -> b3 = nodes: slots to all ones.
+BX_KERNEL void bc_slots(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxDenseSlots(id.x, bcSlots(b3)); }
+// [indirect, live edges] b0 = edge list, b3 = nodes (state read, slots atomic).
+BX_KERNEL void bc_edges(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x < b0.Load(0u))
+        bxDenseEdges(b0.Load4((4u + 4u * id.x) * 4u), pc.seed, bxRaw(), GpuWords(b3), bcSlots(b3));
+}
+// [M + 1] b0 = nodes, b1 = dense basin of cell -> b2 = hook (3 (M + 1)); b3 = ctl.
+BX_KERNEL void bc_hook(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxDenseHook(id.x, bxG(), pc.seed, bcSlots(b0), GpuWords(b1), GpuWords(b0), GpuWords(b2), GpuWords(b3)); }
+// [M + 1] mutual / jump / update on dense nodes: as bn_mutual, bn_jump, bn_update
+// (bc_update: b1 = nodes, its state part).
+BX_KERNEL void bc_mutual(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxBasinMutualN(id.x, pc.seed, bxRaw(), GpuWords(b0), GpuWords(b1), GpuWords(b2)); }
+BX_KERNEL void bc_jump(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxBasinJumpN(id.x, pc.seed, GpuWords(b0), GpuWords(b1), GpuWords(b3)); }
+BX_KERNEL void bc_update(uint3 id : SV_DispatchThreadID) { if (id.x <= pc.seed) bxBasinUpdateN(id.x, pc.seed, GpuWords(b0), GpuWords(b1)); }
+// [n] b0 = h keys, b1 = dense basin of cell, b2 = nodes -> b3 = W keys.
+BX_KERNEL void bc_final(uint3 id : SV_DispatchThreadID) { if (id.x < pc.count) bxDenseFinal(id.x, pc.seed, GpuWords(b0), GpuWords(b1), GpuWords(b2), GpuWords(b3)); }
+
+// Edges appended per workgroup (one global atomic per workgroup).
+groupshared uint4 bcEdge[BX_WG * 4];
+groupshared uint bcCount, bcBase;
+
+void bcAppend(RWByteAddressBuffer dst, uint lid, bool countOnly)
+{
+    GroupMemoryBarrierWithGroupSync();
+    if (lid == 0u && bcCount != 0u)
+        dst.InterlockedAdd(0u, bcCount, bcBase);
+    GroupMemoryBarrierWithGroupSync();
+    if (countOnly)
+        return;
+    for (uint k = lid; k < bcCount; k += uint(BX_WG))
+        dst.Store4((4u + 4u * (bcBase + k)) * 4u, bcEdge[k]);
+}
+
+// [n] b0 = h keys, b1 = dense basin of cell -> b2 = edge list (count must be 0 before).
+// pc.mode bit 3: only count them (b2 word 0), to size the list.
+[shader("compute")][numthreads(BX_WG, 1, 1)]
+void bc_extract(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
+{
+    uint lid = lid3.x;
+    if (lid == 0u)
+        bcCount = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x < pc.count)
+        for (uint d = 0u; d < 4u; d++)
+        {
+            uint4 e;
+            if (bxDenseEdge(id.x, d, bxG(), GpuWords(b0), GpuWords(b1), e))
+            {
+                uint pos;
+                InterlockedAdd(bcCount, 1u, pos);
+                bcEdge[pos] = e;
+            }
+        }
+    bcAppend(b2, lid, (pc.mode & 8u) != 0u);
+}
+
+// [indirect, live edges] b0 = edge list, b1 = nodes -> b2 = edges that still
+// join two nodes (count must be 0 before).
+[shader("compute")][numthreads(BX_WG, 1, 1)]
+void bc_compact(uint3 id : SV_DispatchThreadID, uint3 lid3 : SV_GroupThreadID)
+{
+    uint lid = lid3.x;
+    if (lid == 0u)
+        bcCount = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (id.x < b0.Load(0u))
+    {
+        uint4 e = b0.Load4((4u + 4u * id.x) * 4u);
+        if (bxDenseLive(e, GpuWords(b1)))
+        {
+            uint pos;
+            InterlockedAdd(bcCount, 1u, pos);
+            bcEdge[pos] = e;
+        }
+    }
+    bcAppend(b2, lid, false);
 }

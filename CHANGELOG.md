@@ -5,27 +5,44 @@ self-tests and documentation change with it. Measurements are in
 [REPORT.md](REPORT.md), raw data in `results/`. Dates are those of the
 commit.
 
-## Unreleased
+## 0.10.0 (2026-12-04)
 
-- Round 11 probes (results/2026-12-04-round11-probes.md). All bit-identical;
-  the existing functions are unchanged.
-  - `bx_basins`: `bxFlatInitFiltered` and kernel `fd_init_f`. The first BFS
-    frontier holds only cells with a source and an equal neighbour, and is
-    aggregated per workgroup.
-  - `bx_basins`: edge pruning flags `BX_PRUNE` (high word) and `BX_PRUNE64`
-    (whole slot), `IWords.atomicLoad64`, and kernels `bn_edges_pa` (32-bit
-    `OpAtomicLoad`) and `bn_edges_pa64` (64-bit `OpAtomicLoad`).
-    `bxBasinEdgesEx` takes the slots as a second `IWords` type.
-  - `bx_noise`: `gradNoise3QLean` and `fbm3QLean`, which flush only at the
-    last lerp level. C#: `FixedNoise.GradNoise3QLean` and `Fbm3QLean`.
-  - `bx_softmath`: `rcpEstEstrin5`, `softDivDetE` (q0 from `rcpEstEstrin5`,
-    one correction of up to 3 ulp) and `softDivNormalM` (24-bit factors).
-  - Harness: command `r11`, exhaustive sets `noiseq` and `ddete`, options
-    `--flat-init` and `--edges`, and an audit row for the new kernels.
+The library's output is bit-identical to 0.9.0: the changed functions give
+the same bits for every input, checked exhaustively or against the CPU
+reference on lavapipe, the AMD iGPU and the RTX 3080 Ti (REPORT.md, round 11).
+
+- `bx_basins`: the first frontier of the flat-distance BFS holds only the
+  sources that have an equal-W neighbour (`bxFlatInitCell`; `bxFlatInit`
+  pushes only those). The GPU kernel `fd_init` aggregates the pushes per
+  workgroup. About 0.5% of the cells instead of about half; the init kernel
+  is 47–57% faster. Same distances.
+- `bx_noise`: `gradNoise3Q` (and so `fbm3Q`) flushes subnormals only at the
+  last lerp level; levels 1 and 2 cannot make one. fBm is 24% (AMD) and 32%
+  (NVIDIA) faster. C#: `FixedNoise.GradNoise3Q` / `Fbm3Q` still flush after
+  every operation and are the reference; `GradNoise3QLean` / `Fbm3QLean`
+  mirror the library and count subnormal results.
+- `bx_softmath`: in `softDivNormal`, `softDivRcp` and `softDivNormalDet` the
+  remainder's factors are masked to 24 bits, so AMD uses `v_mul_u32_u24`;
+  in every correction step (also `softDivFast` and `softDivDet`) d × m is a
+  select instead of a multiply.
+- Round 11 probes that were not adopted are gone from the library again:
+  edge pruning in `bn_edges` (`BX_PRUNE`, `BX_PRUNE64`, `bn_edges_pa`,
+  `bn_edges_pa64`) and `softDivDetE` / `rcpEstEstrin5`. Their data are in
+  REPORT.md and results/2026-12-04-round11-probes.md.
+- Harness: exhaustive sets `noiseq` (GPU, kernel `x_noiseq`) and
+  `noiseqcpu` (the C# mirror against the reference, with a subnormal count).
+- Round 11, second batch (probes; results/2026-12-04-round11-batch2.md):
+  - `bx_basins`: dense basin merging (`bxDense*`; kernels `bc_*`): basins
+    numbered densely, the edges between basins listed once, each Borůvka
+    round on the basins and the live edges only. Same bits as `bn_*`.
+    `bxBasinMutual`, `bxBasinJump` and `bxBasinUpdate` have variants on a
+    node count (`…N`).
+  - `shaders/terrain.slang`: `bk_sweep` (flat distance by tiles in four
+    colours, swept in four directions). Same bits as `bk_relax`.
+  - Harness: commands `dense` and `sweep`.
 - RULES §5: drop a subnormal flush only with an interval argument and an
   exhaustive check on a flushing device. §7: pruning an atomic min needs a
   load that cannot tear below the slot.
-
 - `SpirvStats` (C#) and `bitexact-check spvstats`: the size of each entry
   point after full inlining (each function times its call paths), and the
   functions with the most code. Real calls are counted by call path; code

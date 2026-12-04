@@ -29,6 +29,5 @@ public struct CpuWords : IWords
         uint64_t o = (uint64_t(p[i + 1u]) << 32) | uint64_t(p[i]);
         if (v < o) { p[i] = uint(v); p[i + 1u] = uint(v >> 32); }
     }
-    public uint64_t atomicLoad64(uint i) { return (uint64_t(p[i + 1u]) << 32) | uint64_t(p[i]); }   // one thread
     public This at(uint offset) { return CpuWords(p + offset); }
 }

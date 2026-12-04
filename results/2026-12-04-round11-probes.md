@@ -23,9 +23,14 @@ Summary (all five probes bit-identical everywhere):
 | (c) lean noise | fBm −24% | fBm −32% | adopt |
 | (d) `softDivDetE` | +20% | +23% | do not adopt; `softDivDet` stays |
 | (e) 24-bit masks | `softDivNormal` −7% | level | adopt (free) |
+
+Decision: (a), (c) and (e) replace the original functions in 0.10.0 (output
+bit-identical); (b) and (d) were removed again. The probe variants and the
+`r11` command below are in commit d01ed5f only.
+
 The tables below are copied from the raw output, which is not kept.
 
-Commands:
+Commands (as of d01ed5f):
 
 - `bitexact-check r11 --probes ab --sizes 10,12 --repeats 5 [--device i]`
   ((a) and (b));

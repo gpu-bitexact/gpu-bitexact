@@ -429,7 +429,7 @@ arithmetic.**
 
 - **Fixed-point noise removes the problem by construction.** `gradNoise3Q`,
   `valueNoise3Q` and `fbm3Q` take an integer cell plus a 16-bit fraction, and
-  pass every float result through `ftz()`, a flush to +0 decided on the bits
+  pass every float result that can be subnormal through `ftz()`, a flush to +0 decided on the bits
   (`|x| < 2^-126`). A subnormal can then never be an operand of a float op, so
   it does not matter whether the hardware flushes, preserves, or flushes
   sometimes: CPU and every GPU compute the same bits. Octaves double the
@@ -439,12 +439,12 @@ arithmetic.**
   the plain float `gradNoise3` (an independent implementation) on 1,048,576 of
   1,048,576 points where both apply. Cost: see REPORT.md (fBm 1.84× on NVIDIA, 1.38× on AMD the
   float fBm).
-- A flush is needed only where a subnormal can occur. `gradNoise3QLean` /
-  `fbm3QLean` keep the flushes of the last lerp level only. An interval
-  argument shows that levels 1 and 2 give 0 or at least about 2^-108.7, and
-  all 2^32 inputs agree with `gradNoise3Q` on the CPU (0 subnormal results),
-  on lavapipe (flushes) and on AMD. [measured] fBm 24% faster on AMD
-  (results/2026-12-04-round11-probes.md). Drop a flush only with such an
+- A flush is needed only where a subnormal can occur. Since 0.10.0
+  `gradNoise3Q` flushes at the last lerp level only. An interval argument
+  shows that levels 1 and 2 give 0 or at least about 2^-108.7, and all 2^32
+  inputs agree with the version that flushes after every operation, on the
+  CPU (0 subnormal results), on lavapipe (flushes), on AMD and on NVIDIA.
+  [measured] fBm 24% (AMD) and 32% (NVIDIA) faster (REPORT.md, round 11). Drop a flush only with such an
   argument and an exhaustive check on a flushing device.
 - `gradNoise3Safe` / `fbm3Safe` are thin float wrappers: they split a float into
   cell + 16-bit fraction. They are exact on every coordinate set we tried,

@@ -48,15 +48,14 @@ public static class ExhaustiveRun
                 lock (gate) for (int k = 0; k < 4; k++) local[k] += l[k];
             });
             for (int k = 0; k < 4; k++) bad[k] += local[k];
-            int pathLanes = kernel == "x_fast" || kernel == "x_ddet" ? 3 : kernel == "x_det2" || kernel == "x_ddete" ? 2 : 0;
+            int pathLanes = kernel == "x_fast" || kernel == "x_ddet" ? 3 : kernel == "x_det2" ? 2 : 0;
             foreach (var g in pathLanes > 0 ? got : [])
                 for (int k = 0; k < pathLanes; k++) paths[k, (g.W >> (2 * k)) & 3]++;
             if ((baseBits & 0x3FFFFFFF) == 0 && baseBits != 0)
                 log($"  {dev.Info.Name} {kernel}: {baseBits >> 30}/4 done, {sw.Elapsed.TotalSeconds:F0}s");
         }
         var parts = lanes.Select((name, k) => $"{name}: {bad[k]} mismatches" + (bad[k] > 0 ? $" (first {first[k]})" : ""));
-        string pathInfo = kernel == "x_ddete" ? "; paths (fast / special-or-subnormal / still off after the step): " + string.Join(", ", Enumerable.Range(0, 2).Select(k => $"{lanes[k]} {paths[k, 0]}/{paths[k, 1]}/{paths[k, 2]}"))
-            : kernel == "x_fast" || kernel == "x_ddet" ? "; paths (fast / special-or-subnormal / estimate too far off): " +
+        string pathInfo = kernel == "x_fast" || kernel == "x_ddet" ? "; paths (fast / special-or-subnormal / estimate too far off): " +
             string.Join(", ", Enumerable.Range(0, 3).Select(k => $"{lanes[k]} {paths[k, 0]}/{paths[k, 1]}/{paths[k, 2]}"))
             : kernel == "x_det2" ? "; Dekker paths (decided in floats / outside the band / exact fallback in the band): " +
             string.Join(", ", Enumerable.Range(1, 2).Select(k => $"{lanes[k]} {paths[k - 1, 0]}/{paths[k - 1, 1]}/{paths[k - 1, 2]}")) : "";

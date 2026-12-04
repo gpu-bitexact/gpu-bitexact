@@ -66,9 +66,6 @@ public interface IWords
     uint atomicCas(uint i, uint compare, uint v);
     // 64-bit minimum of the little-endian word pair (i, i + 1).
     void atomicMin64(uint i, uint64_t v);
-    // The word pair (i, i + 1), i even, read with one atomic load (BX_PRUNE64);
-    // all ones where the storage has no such load (no pruning).
-    uint64_t atomicLoad64(uint i);
     // A view starting `offset` words further.
     This at(uint offset);
 }
@@ -84,9 +81,6 @@ public struct GpuWords : IWords
     public uint atomicMin(uint i, uint v) { uint o; b.InterlockedMin((base + i) * 4u, v, o); return o; }
     public uint atomicCas(uint i, uint c, uint v) { uint o; b.InterlockedCompareExchange((base + i) * 4u, c, v, o); return o; }
     public void atomicMin64(uint i, uint64_t v) { b.InterlockedMinU64((base + i) * 4u, v); }
-    // A byte-address buffer has no atomic load: two plain loads could tear and
-    // read a value below the slot's, so this does not prune.
-    public uint64_t atomicLoad64(uint i) { return 0xFFFFFFFFFFFFFFFFull; }
     public This at(uint offset) { GpuWords r = this; r.base = base + offset; return r; }
 }
 
@@ -138,19 +132,6 @@ public uint64_t bxOutletKey(uint k, BxGrid g, uint u) { return (uint64_t(k) << 3
 public static const uint BX_RAW = 1u;          // spill-tree keys (else fill keys)
 public static const uint BX_EDGE_KEYS = 2u;    // edge keys from the caller, ek[4u + d]; no D8 merging
 public static const uint BX_OUTLETS = 4u;      // sea only through outlets, ol[u] != INF = outlet level
-// bxBasinEdgesEx only: before each 64-bit atomic minimum, read the slot's high
-// word (slots.get) and skip the atomic when the key word is larger, since it
-// cannot win (slots only decrease within a round). The read races with other
-// threads' atomics: with a plain load that is a data race under the Vulkan
-// memory model; pass slots whose get() is an atomic load to avoid it
-// (bn_edges_pa). Same results either way: a stale high word is larger, never
-// smaller, so it only lets an atomic through.
-public static const uint BX_PRUNE = 8u;
-// bxBasinEdgesEx only: as BX_PRUNE, but read the whole slot with one 64-bit
-// atomic load (slots.atomicLoad64) and skip the atomic when key >= slot: it
-// could not lower it. Needs slots with a real atomic load (bn_edges_pa64);
-// GpuWords returns all ones there, which never skips.
-public static const uint BX_PRUNE64 = 16u;
 
 // The cell u and the node on the other side (O = count for an outlet edge,
 // else the cached node of the neighbour) of edge index e.
@@ -240,11 +221,10 @@ public void bxBasinEdges<W : IWords>(uint u, BxGrid g, bool raw, W hk, W cache, 
 // BX_OUTLETS, an outlet cell's node also offers its outlet edge to O: e =
 // ol[u] (BX_EDGE_KEYS) or max(h(u), ol[u]), slot key e or max(a(u), e). hk
 // is not read with BX_EDGE_KEYS, ek only with it, ol only with BX_OUTLETS.
-public void bxBasinEdgesEx<W : IWords, S : IWords>(uint u, BxGrid g, uint flags, W hk, W ek, W ol, W cache, S slots)
+public void bxBasinEdgesEx<W : IWords>(uint u, BxGrid g, uint flags, W hk, W ek, W ol, W cache, W slots)
 {
     uint n = g.count;
-    bool raw = (flags & BX_RAW) != 0u, own = (flags & BX_EDGE_KEYS) != 0u, prune = (flags & BX_PRUNE) != 0u;
-    bool prune64 = (flags & BX_PRUNE64) != 0u;
+    bool raw = (flags & BX_RAW) != 0u, own = (flags & BX_EDGE_KEYS) != 0u;
     uint nu = cache.get(u), au = raw ? 0u : cache.get(n + u);
     uint hu = own ? 0u : hk.get(u);
     for (uint d = 0u; d < 4u; d++)
@@ -258,9 +238,9 @@ public void bxBasinEdgesEx<W : IWords, S : IWords>(uint u, BxGrid g, uint flags,
         uint e = own ? ek.get(4u * u + d) : max(hu, hk.get(v));
         uint k = raw ? e : max(max(au, cache.get(n + v)), e);
         uint64_t key = bxEdgeKey(k, u, d);
-        if (nu != n && (!prune || k <= slots.get(2u * nu + 1u)) && (!prune64 || key < slots.atomicLoad64(2u * nu)))
+        if (nu != n)
             slots.atomicMin64(2u * nu, key);
-        if (nv != n && (!prune || k <= slots.get(2u * nv + 1u)) && (!prune64 || key < slots.atomicLoad64(2u * nv)))
+        if (nv != n)
             slots.atomicMin64(2u * nv, key);
     }
     if ((flags & BX_OUTLETS) != 0u && nu != n)
@@ -296,9 +276,11 @@ public void bxBasinHook<W : IWords>(uint i, BxGrid g, W slots, W cache, W hook, 
 // [N] mutual pairs: the smaller id becomes a root; hook -> parent (parent at i, weight at N + i).
 // raw: every node that still hooks appends (edge index, key) to mst
 // (count at word 0, pairs from word 4): each tree edge exactly once.
-public void bxBasinMutual<W : IWords>(uint i, BxGrid g, bool raw, W hook, W parent, W mst)
+public void bxBasinMutual<W : IWords>(uint i, BxGrid g, bool raw, W hook, W parent, W mst) { bxBasinMutualN(i, g.count, raw, hook, parent, mst); }
+
+// bxBasinMutual on nodes 0..n (O = n), for dense node numbers (bc_*).
+public void bxBasinMutualN<W : IWords>(uint i, uint n, bool raw, W hook, W parent, W mst)
 {
-    uint n = g.count;
     uint p = hook.get(i), m = hook.get(n + 1u + i);
     if (p != i && hook.get(p) == i && i < p)
     {
@@ -316,9 +298,11 @@ public void bxBasinMutual<W : IWords>(uint i, BxGrid g, bool raw, W hook, W pare
 }
 
 // [N] pointer jumping with path maximum: P' = P(P), M' = max(M, M(P)); ctl[3] = 1 if changed.
-public void bxBasinJump<W : IWords>(uint i, BxGrid g, W cur, W next, W ctl)
+public void bxBasinJump<W : IWords>(uint i, BxGrid g, W cur, W next, W ctl) { bxBasinJumpN(i, g.count, cur, next, ctl); }
+
+// bxBasinJump on nodes 0..n.
+public void bxBasinJumpN<W : IWords>(uint i, uint n, W cur, W next, W ctl)
 {
-    uint n = g.count;
     uint p = cur.get(i), m = cur.get(n + 1u + i);
     uint pp = cur.get(p), mp = cur.get(n + 1u + p);
     next.set(i, pp);
@@ -328,9 +312,11 @@ public void bxBasinJump<W : IWords>(uint i, BxGrid g, W cur, W next, W ctl)
 }
 
 // [N] (root, path maximum) per node -> basin state, in place.
-public void bxBasinUpdate<W : IWords>(uint i, BxGrid g, W root, W state)
+public void bxBasinUpdate<W : IWords>(uint i, BxGrid g, W root, W state) { bxBasinUpdateN(i, g.count, root, state); }
+
+// bxBasinUpdate on nodes 0..n.
+public void bxBasinUpdateN<W : IWords>(uint i, uint n, W root, W state)
 {
-    uint n = g.count;
     uint nd = state.get(i);
     state.set(i, root.get(nd));
     state.set(n + 1u + i, max(state.get(n + 1u + i), root.get(n + 1u + nd)));
@@ -342,6 +328,112 @@ public void bxBasinFinal<W : IWords>(uint i, BxGrid g, W hk, W basin, W state, W
 {
     uint b = basin.get(i);
     filled.set(i, state.get(b) == g.count ? max(hk.get(i), state.get(g.count + 1u + b)) : INF);
+}
+
+// ------------------------------------------------------------------ dense basin merging (bc_*)
+// The same Borůvka as above, on dense node numbers and a compact list of the
+// edges between basins, so that each round costs O(basins + live edges)
+// instead of O(cells). Default and BX_RAW keys only (no BX_EDGE_KEYS or
+// BX_OUTLETS).
+//
+// Basins are numbered 0..M-1 in increasing order of their root cell, and O is
+// M. The order of node numbers is the order of the sparse ones (root cells,
+// O = count, the largest), so every tie-break (mutual hooks: the smaller
+// number becomes the root) makes the same choice. Slot keys keep the
+// original edge index (4u + d) in their low word, so the minimum edge of every
+// node is the same edge. The results are the same bits as bn_*: W, and in raw
+// mode the same set of spanning-tree edges with the same keys.
+//
+// Edge list: word 0 = count, edges from word 4, 4 words each:
+// (edge index 4u + d, raw key max(h(u), h(v)), basin of u, basin of v).
+
+// [count] mark = 1 for the root of every basin that is not O (a root cell
+// that is not on the map edge), else 0. Its inclusive prefix sum is the rank.
+public void bxDenseMark<W : IWords>(uint i, BxGrid g, W roots, W mark)
+{
+    mark.set(i, roots.get(i) == i && !g.onEdge(i) ? 1u : 0u);
+}
+
+// [count] dense basin of each cell: rank(root) - 1, or M for O.
+public void bxDenseLabel<W : IWords>(uint i, BxGrid g, uint M, W roots, W rank, W basin)
+{
+    uint r = roots.get(i);
+    basin.set(i, g.onEdge(r) ? M : rank.get(r) - 1u);
+}
+
+// [M + 1] state: node at j, a at M + 1 + j.
+public void bxDenseInit<W : IWords>(uint j, uint M, W state)
+{
+    state.set(j, j);
+    state.set(M + 1u + j, 0u);
+}
+
+// The forward edge d of cell u if it joins two basins: (4u + d, max(h(u),
+// h(v)), basin(u), basin(v)).
+public bool bxDenseEdge<W : IWords>(uint u, uint d, BxGrid g, W hk, W basin, out uint4 edge)
+{
+    edge = uint4(0u, 0u, 0u, 0u);
+    uint v = g.forward(u, d);
+    if (v == INF)
+        return false;
+    uint bu = basin.get(u), bv = basin.get(v);
+    if (bu == bv)
+        return false;
+    edge = uint4(4u * u + d, max(hk.get(u), hk.get(v)), bu, bv);
+    return true;
+}
+
+// [M + 1] slots (2 words per node) to all ones.
+public void bxDenseSlots<W : IWords>(uint j, W slots)
+{
+    slots.set(2u * j, 0xFFFFFFFFu);
+    slots.set(2u * j + 1u, 0xFFFFFFFFu);
+}
+
+// [live edges] bxBasinEdgesEx for one listed edge: the slot key is e (raw) or
+// max(a(bu), a(bv), e), as there.
+public void bxDenseEdges<W : IWords>(uint4 edge, uint M, bool raw, W state, W slots)
+{
+    uint nu = state.get(edge.z), nv = state.get(edge.w);
+    if (nu == nv)
+        return;
+    uint k = raw ? edge.y : max(max(state.get(M + 1u + edge.z), state.get(M + 1u + edge.w)), edge.y);
+    uint64_t key = (uint64_t(k) << 32) | uint64_t(edge.x);
+    if (nu != M)
+        slots.atomicMin64(2u * nu, key);
+    if (nv != M)
+        slots.atomicMin64(2u * nv, key);
+}
+
+// [M + 1] bxBasinHook on dense nodes: the node of a cell is state(basin(cell)).
+public void bxDenseHook<W : IWords>(uint i, BxGrid g, uint M, W slots, W basin, W state, W hook, W ctl)
+{
+    uint lo = slots.get(2u * i), hi = slots.get(2u * i + 1u);
+    uint p = i, m = 0u;
+    if (!(lo == 0xFFFFFFFFu && hi == 0xFFFFFFFFu))
+    {
+        uint u = lo >> 2u;
+        uint nu = state.get(basin.get(u)), nv = state.get(basin.get(g.forward(u, lo & 3u)));
+        p = nu == i ? nv : nu;
+        m = hi;
+        ctl.set(3u, 1u);
+    }
+    hook.set(i, p);
+    hook.set(M + 1u + i, m);
+    hook.set(2u * (M + 1u) + i, lo);
+}
+
+// [live edges] true if the edge still joins two nodes (keep it for the next round).
+public bool bxDenseLive<W : IWords>(uint4 edge, W state)
+{
+    return state.get(edge.z) != state.get(edge.w);
+}
+
+// [count] bxBasinFinal on dense basins.
+public void bxDenseFinal<W : IWords>(uint i, uint M, W hk, W basin, W state, W filled)
+{
+    uint b = basin.get(i);
+    filled.set(i, state.get(b) == M ? max(hk.get(i), state.get(M + 1u + b)) : INF);
 }
 
 // ------------------------------------------------------------------ components of equal W
@@ -388,17 +480,35 @@ public void bxFlatPush<W : IWords>(W frontier, uint cell)
     frontier.set(4u + pos, cell);
 }
 
-// [count] dist = 0 on sources (map edge, or a neighbour with lower W), INF elsewhere; sources pushed.
+// [count] dist = 0 on sources (map edge, or a neighbour with lower W), INF
+// elsewhere. Returns true when cell i belongs in the first frontier: only
+// sources with an equal-W neighbour do, because bxFlatVisit only ever reaches
+// equal-W neighbours and a source without one has nothing to visit. On a
+// typical map that is about 0.5% of the cells instead of about half
+// (REPORT.md, round 11). The distances do not depend on it.
+public bool bxFlatInitCell<W : IWords>(uint i, BxGrid g, W wk, W dist)
+{
+    uint valid = g.valid(i), wi = wk.get(i);
+    bool source = valid != 0xFFu, hasEq = false;
+    for (int k = 0; k < 8; k++)
+    {
+        if ((valid & (1u << uint(k))) == 0u)
+            continue;
+        uint wj = wk.get(g.neighbour(i, k));
+        if (wj < wi)
+            source = true;
+        else if (wj == wi)
+            hasEq = true;
+    }
+    dist.set(i, source ? 0u : INF);
+    return source && hasEq;
+}
+
+// [count] bxFlatInitCell, pushing the cell to the first frontier. GPU callers
+// can aggregate the pushes per workgroup instead (fd_init).
 public void bxFlatInit<W : IWords>(uint i, BxGrid g, W wk, W dist, W frontier)
 {
-    uint valid = g.valid(i);
-    uint wi = wk.get(i);
-    bool source = valid != 0xFFu;
-    for (int k = 0; k < 8 && !source; k++)
-        if ((valid & (1u << uint(k))) != 0u && wk.get(g.neighbour(i, k)) < wi)
-            source = true;
-    dist.set(i, source ? 0u : INF);
-    if (source)
+    if (bxFlatInitCell(i, g, wk, dist))
         bxFlatPush(frontier, i);
 }
 
@@ -452,29 +562,6 @@ public void bxFlatArgs<W : IWords>(uint groupSize, W cur, W next, W args)
     args.set(1u, 1u);
     args.set(2u, 1u);
     next.set(0u, 0u);
-}
-
-// [count] bxFlatInit without the push: the same dist, and true when cell i
-// belongs in the first frontier. Only sources with an equal-W neighbour do:
-// bxFlatVisit only ever reaches equal-W neighbours, so a source without one
-// has nothing to visit. Same distances as bxFlatInit; the first frontier is
-// usually far smaller (callers aggregate the pushes, fd_init_f).
-public bool bxFlatInitFiltered<W : IWords>(uint i, BxGrid g, W wk, W dist)
-{
-    uint valid = g.valid(i), wi = wk.get(i);
-    bool source = valid != 0xFFu, hasEq = false;
-    for (int k = 0; k < 8; k++)
-    {
-        if ((valid & (1u << uint(k))) == 0u)
-            continue;
-        uint wj = wk.get(g.neighbour(i, k));
-        if (wj < wi)
-            source = true;
-        else if (wj == wi)
-            hasEq = true;
-    }
-    dist.set(i, source ? 0u : INF);
-    return source && hasEq;
 }
 
 // Visits frontier cell c at `level`: every unvisited equal-W neighbour gets
